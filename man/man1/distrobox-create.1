@@ -1,6 +1,6 @@
 .\
 .\"
-.TH "DISTROBOX\-CREATE" "1" "Nov 2026" "Distrobox" "User Manual"
+.TH "DISTROBOX\-CREATE" "1" "Dec 2026" "Distrobox" "User Manual"
 .SH NAME
 .IP
 .EX
@@ -12,6 +12,9 @@ input name and image.
 The created container will be tightly integrated with the host, allowing
 sharing of the HOME directory of the user, external storage, external
 usb devices and graphical apps (X11/Wayland), and audio.
+.PP
+For a restricted container that only sees explicitly mounted paths (for
+example to run untrusted code or AI agents), see distrobox create\-jail.
 .SH SYNOPSIS
 \f[B]distrobox create\f[R]
 .IP
@@ -28,7 +31,9 @@ usb devices and graphical apps (X11/Wayland), and audio.
             this will be useful to either rename an existing distrobox or have multiple copies
             of the same environment.
 \-\-home/\-H:      select a custom HOME directory for the container. Useful to avoid host\[aq]s home littering with temp files.
-\-\-volume:       additional volumes to add to the container
+\-\-volume:       additional volumes to add to the container (repeatable).
+            A value without \[aq]:\[aq] is a host path mounted read\-write at the
+            same absolute path; use SOURCE:DEST[:ro|rw] otherwise.
 \-\-additional\-flags/\-a:  additional flags to pass to the container manager command
 \-\-additional\-packages/\-ap:  additional packages to install during initial container setup
 \-\-init\-hooks:       additional commands to execute at the end of container initialization
@@ -199,9 +204,14 @@ podman container inspect dev\-arch | jq \[aq].[0].HostConfig,.PidsLimit\[aq]
 .PP
 Additional volumes can be specified using the \f[CR]\-\-volume\f[R]
 flag.
-This flag follows the same standard as \f[CR]docker\f[R] and
-\f[CR]podman\f[R] to specify the mount point so
-\f[CR]\-\-volume SOURCE_PATH:DEST_PATH:MODE\f[R].
+The \f[CR]SOURCE_PATH:DEST_PATH:MODE\f[R] form follows the same standard
+as \f[CR]docker\f[R] and \f[CR]podman\f[R].
+As a shorthand, a value without \f[CR]:\f[R] is treated as a host path
+and mounted read\-write at the same absolute path (for example
+\f[CR]\-\-volume ./project\f[R] or \f[CR]\-\-volume folder\f[R]); it is
+never an anonymous volume.
+Use the \f[CR]SOURCE:DEST\f[R] form for a different destination or a
+named volume.
 .IP
 .EX
 distrobox create \-\-image docker.io/library/archlinux \-\-name dev\-arch \-\-volume /usr/share/:/var/test:ro
@@ -268,8 +278,7 @@ distrobox create \-i registry.fedoraproject.org/fedora:39 \-\-init \-\-additiona
 The \f[CR]\-\-init\f[R] flag is useful to create system containers,
 where the container acts more similar to a full VM than an
 application\-container.
-Inside you\[cq]ll have a separate init, user\-session, daemons and so
-on.
+Inside you\[cq]ll have a separate init, user\-session, daemons and so on.
 .PP
 The \f[CR]\-\-home\f[R] flag let\[cq]s you specify a custom HOME for the
 container.

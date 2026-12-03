@@ -166,7 +166,7 @@ func (c *RmCommand) removeContainer(
 	}
 
 	removeHome := false
-	if removeHomeRequested && !noTTY && inspectOutput.ContainerHome != userHome {
+	if removeHomeRequested && !noTTY && inspectOutput.ContainerHome != userHome && canRemoveContainerHome(inspectOutput) {
 		question := fmt.Sprintf(
 			"Do you really want to remove custom home of container %s (%s)?",
 			container.Name,
@@ -191,6 +191,20 @@ func (c *RmCommand) removeContainer(
 	c.cleanup(ctx, userHome, container.Name, verbose)
 
 	return nil
+}
+
+// canRemoveContainerHome reports whether --rm-home may delete the container's
+// HOME from the host. For a jail, HOME is private to the container unless it
+// was explicitly mounted through --home, so never delete a host path for a
+// private jail home even if the path happens to differ from the caller's HOME.
+func canRemoveContainerHome(inspect *containermanager.InspectResult) bool {
+	if !inspect.Jail {
+		return true
+	}
+
+	return slices.ContainsFunc(inspect.Mounts, func(mount containermanager.MountInfo) bool {
+		return filepath.Clean(mount.Destination) == filepath.Clean(inspect.ContainerHome)
+	})
 }
 
 func (c *RmCommand) cleanup(ctx context.Context, userHome, containerName string, verbose bool) {

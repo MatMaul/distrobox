@@ -41,6 +41,15 @@ const (
 var ErrHostnameTooLong = fmt.Errorf("hostname too long, must be less than %d characters", maxHostnameLength)
 var ErrImagePullAbortedByUser = errors.New("image pull operation aborted by user")
 
+// ErrJailRequiresRootless is returned when a jail is requested on a container
+// manager that runs containers with real host privileges. A rootful jail is not
+// a security boundary, and the container user would be able to use sudo to
+// reach host root.
+var ErrJailRequiresRootless = errors.New(
+	"create-jail requires a rootless container manager (rootless podman, or rootless/userns-remapped Docker); " +
+		"rootful jails are not a security boundary. Use 'distrobox create --root' if you really need root",
+)
+
 type ContainerAlreadyExistsError struct {
 	ContainerName string
 }
@@ -99,6 +108,16 @@ type CreateOptions struct {
 
 	ContainerAlwaysPull bool
 	NonInteractive      bool
+
+	// Jail restricts the container to explicitly requested mounts and devices
+	// (see `distrobox create-jail`). When set, the host home, host root, /dev,
+	// /sys and /tmp are not mounted unless the corresponding option asks for
+	// them.
+	Jail bool
+	// Devices is the list of devices to expose to the container. It uses the
+	// same syntax as the container manager's --device flag; short aliases such
+	// as "dri" or "kvm" are resolved by the create-jail command.
+	Devices []string
 }
 
 type CreateResult struct {
@@ -118,6 +137,16 @@ func NewCreateCommand(cfg *config.Values, cm containermanager.ContainerManager, 
 }
 
 func (c *CreateCommand) Execute(ctx context.Context, opts CreateOptions) (*CreateResult, error) {
+	if !opts.Jail && len(opts.Devices) > 0 {
+		return nil, errors.New("devices are only supported for jail containers: set jail=true in the manifest or use 'distrobox create-jail'")
+	}
+
+	if opts.Jail {
+		if err := c.ensureRootlessJail(ctx, opts); err != nil {
+			return nil, err
+		}
+	}
+
 	containerImage := c.makeContainerImage(&opts)
 	containerName := c.makeContainerName(&opts, containerImage)
 	containerHostname, err := c.makeContainerHostname(&opts)
@@ -129,6 +158,41 @@ func (c *CreateCommand) Execute(ctx context.Context, opts CreateOptions) (*Creat
 
 	if !opts.DryRun && c.containerManager.Exists(ctx, containerName) {
 		return nil, &ContainerAlreadyExistsError{ContainerName: containerName}
+	}
+
+	if opts.Jail {
+		// A jail must not inherit the host home prefix from configuration: that
+		// would silently expose a host directory. Only an explicit home is
+		// mounted, and it is expanded relative to the invoking user.
+		containerUserCustomHome = ""
+		if strings.TrimSpace(opts.ContainerUserCustomHome) != "" {
+			expanded, err := expandHostPath(opts.ContainerUserCustomHome)
+			if err != nil {
+				return nil, fmt.Errorf("invalid jail home %q: %w", opts.ContainerUserCustomHome, err)
+			}
+			if expanded == "/" || isResolvedHostRoot(expanded) {
+				return nil, errors.New("refusing to use the host root as the jail HOME")
+			}
+			containerUserCustomHome = expanded
+		}
+	}
+
+	additionalVolumes := splitFields(opts.AdditionalVolumes)
+	devices := opts.Devices
+	if opts.Jail {
+		additionalVolumes, err = normalizeJailVolumes(additionalVolumes)
+		if err != nil {
+			return nil, err
+		}
+		devices, err = normalizeJailDevices(devices)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		additionalVolumes, err = normalizeCreateVolumes(additionalVolumes)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	if opts.ContainerClone != "" && !opts.DryRun {
@@ -161,12 +225,14 @@ func (c *CreateCommand) Execute(ctx context.Context, opts CreateOptions) (*Creat
 			UnshareNetNS:            opts.UnshareNetNs,
 			UnshareProcess:          opts.UnshareProcess,
 			AdditionalFlags:         splitFields(opts.AdditionalFlags),
-			AdditionalVolumes:       splitFields(opts.AdditionalVolumes),
+			AdditionalVolumes:       additionalVolumes,
 			AdditionalPackages:      opts.AdditionalPackages,
 			ContainerPreInitHook:    opts.ContainerPreInitHook,
 			ContainerInitHook:       opts.ContainerInitHook,
 			Init:                    opts.Init,
 			Nvidia:                  opts.Nvidia,
+			Jail:                    opts.Jail,
+			Devices:                 devices,
 			DryRun:                  opts.DryRun,
 			ScriptsDir:              c.cfg.ScriptsDir,
 		},
@@ -199,6 +265,30 @@ func (c *CreateCommand) Execute(ctx context.Context, opts CreateOptions) (*Creat
 		ContainerImage:    containerImage,
 		ContainerHostname: containerHostname,
 	}, nil
+}
+
+// ensureRootlessJail rejects rootful jails. The check is in the command layer
+// so direct callers such as assemble cannot bypass it. A root login shell and a
+// rootful Docker daemon are rejected too, not only --root.
+func (c *CreateCommand) ensureRootlessJail(ctx context.Context, opts CreateOptions) error {
+	if opts.Rootful || os.Getuid() == 0 {
+		return ErrJailRequiresRootless
+	}
+
+	rootless, err := c.containerManager.IsRootless(ctx)
+	if err != nil {
+		// A dry run can still print the command when the manager is not
+		// available; a real creation must be able to prove isolation.
+		if opts.DryRun {
+			return nil
+		}
+		return fmt.Errorf("cannot verify that the container manager is rootless: %w", err)
+	}
+	if !rootless {
+		return ErrJailRequiresRootless
+	}
+
+	return nil
 }
 
 // Determine right containerImage to use

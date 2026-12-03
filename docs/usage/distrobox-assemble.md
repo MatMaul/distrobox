@@ -130,12 +130,14 @@ declared multiple times to be compounded:
 | init_hooks | string_list | Commands to run inside the container, after the packages setup. Runs every time container starts. |
 | pre_init_hooks | string_list | Commands to run inside the container, before the packages setup. Runs every time container starts. |
 | volume | string_list | Additional volumes to mount inside the containers |
+| device | string_list | Devices to expose to a `jail=true` container |
 | exported_apps | string_list | App names or desktopfile paths to export |
 | exported_bins | string_list | Binaries to export |
 | exported_bins_path | string | Optional path where to export binaries (default: $HOME/.local/bin) |
 | entry | bool | Generate an entry for the container in the app list (default: false) |
 | start_now | bool | Start the container immediately (default: false) |
 | init | bool | Specify if this is an initful container (default: false) |
+| jail | bool | Create a restricted jail that only mounts explicit volumes (requires a rootless manager; incompatible with `root=true`) (default: false) |
 | nvidia | bool | Specify if you want to enable NVidia drivers integration (default: false) |
 | pull | bool | Specify if you want to pull the image every time (default: false) |
 | root | bool | Specify if the container is rootful (default: false) |
@@ -145,6 +147,9 @@ declared multiple times to be compounded:
 | unshare_process | bool | Specify if the container should unshare the process (pid) namespace (default: false) |
 | unshare_devsys | bool | Specify if the container should unshare /dev (default: false) |
 | unshare_all | bool | Specify if the container should unshare all the previous options (default: false) |
+| share_host_dev_sys | bool | For `jail=true`, bind-mount the host /dev and /sys (default: false) |
+| share_host_ipc | bool | For `jail=true`, share the host IPC namespace (default: false) |
+| share_host_pid | bool | For `jail=true`, share the host PID namespace (default: false) |
 
 The `include` option copies the attributes of a definition into another one. Recursive inclusions are allowed.
 It operates on the manifest file and the consequent `distrobox` containers have no relation of any kind.

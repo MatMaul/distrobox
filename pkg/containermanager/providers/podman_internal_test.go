@@ -49,6 +49,8 @@ func TestPodman_makeCreateCommandUsernsNoLimit(t *testing.T) {
 		"", "",
 		false, false, "", "",
 		false, false, false, false, false, false,
+		false, // jail
+		nil,   // devices
 		false, // dryRun
 		userEnv,
 		"/path/to/distrobox-init", "/path/to/distrobox-export", "/path/to/distrobox-hostexec",
@@ -57,6 +59,51 @@ func TestPodman_makeCreateCommandUsernsNoLimit(t *testing.T) {
 
 	assert.Contains(t, cmdStr, "--userns keep-id")
 	assert.NotContains(t, cmdStr, "keep-id:size")
+}
+
+func TestPodman_makeCreateCommandJail(t *testing.T) {
+	podman := NewPodman(false, "sudo", false, false)
+	userEnv := &userenv.UserEnvironment{User: "user", UserID: "1000", GroupID: "1000", Home: "/home/user", Shell: "/bin/sh"}
+
+	cmd := podman.makeCreateCommand(
+		t.Context(),
+		"jail", "alpine",
+		[]string{}, "jail-host", []string{}, []string{"/work:/work"},
+		"", "",
+		false, false, "", "",
+		false, true, false, true, false, true,
+		true,                 // jail
+		[]string{"/dev/kvm"}, // devices
+		false,                // dryRun
+		userEnv,
+		"/path/to/distrobox-init", "/path/to/distrobox-export", "/path/to/distrobox-hostexec",
+	)
+	cmdStr := strings.Join(cmd, " ")
+
+	for _, flag := range []string{
+		"--cap-add ALL",
+		"--security-opt seccomp=unconfined",
+		"--label distrobox.jail=1",
+		"--volume /dev/null:/run/.distrobox.jail:ro",
+		"--volume /dev/null:/run/.distrobox.rootless:ro",
+		"--device /dev/kvm",
+		"--volume /work:/work",
+		"--volume /etc/localtime:/run/host/etc/localtime:ro",
+	} {
+		assert.Contains(t, cmdStr, flag)
+	}
+
+	for _, flag := range []string{
+		"--privileged",
+		"--volume /home/user:/home/user",
+		"--volume /:/run/host",
+		"--volume /dev:/dev",
+		"--volume /sys:/sys",
+		"--volume /tmp:/tmp",
+		"--volume /dev/null:/run/.distrobox.rootful:ro",
+	} {
+		assert.NotContains(t, cmdStr, flag)
+	}
 }
 
 func TestPodman_makeCreateCommand(t *testing.T) {
@@ -96,6 +143,8 @@ func TestPodman_makeCreateCommand(t *testing.T) {
 		false,                         // unshareIPC
 		false,                         // unshareNetNS
 		false,                         // unshareProcess
+		false,                         // jail
+		nil,                           // devices
 		false,                         // dryRun
 		userEnv,                       // userEnv
 		"/path/to/distrobox-init",     // distroboxInitPath
@@ -176,6 +225,8 @@ func TestPodman_makeCreateCommandRootful(t *testing.T) {
 		false,
 		false,
 		false,
+		false, // jail
+		nil,   // devices
 		false, // dryRun
 		userEnv,
 		"/path/to/distrobox-init",
@@ -226,6 +277,8 @@ func TestPodman_makeCreateCommandNoInit(t *testing.T) {
 		false,
 		false,
 		false,
+		false, // jail
+		nil,   // devices
 		false, // dryRun
 		userEnv,
 		"/path/to/distrobox-init",
@@ -276,6 +329,8 @@ func TestPodman_makeCreateCommandWithCrun(t *testing.T) {
 		false,
 		false,
 		false,
+		false, // jail
+		nil,   // devices
 		false, // dryRun
 		userEnv,
 		"/path/to/distrobox-init",
@@ -324,6 +379,8 @@ func TestPodman_makeCreateCommandWithPlatform(t *testing.T) {
 		false,
 		false,
 		false,
+		false, // jail
+		nil,   // devices
 		false, // dryRun
 		userEnv,
 		"/path/to/distrobox-init",
@@ -367,6 +424,8 @@ func TestPodman_makeCreateCommandWithCustomHome(t *testing.T) {
 		false,
 		false,
 		false,
+		false, // jail
+		nil,   // devices
 		false, // dryRun
 		userEnv,
 		"/path/to/distrobox-init",
@@ -425,6 +484,8 @@ func TestPodman_makeCreateCommandWithAdditionalFlags(t *testing.T) {
 		false,
 		false,
 		false,
+		false, // jail
+		nil,   // devices
 		false, // dryRun
 		userEnv,
 		"/path/to/distrobox-init",
@@ -475,6 +536,8 @@ func TestPodman_makeCreateCommandWithAdditionalPackages(t *testing.T) {
 		false,
 		false,
 		false,
+		false, // jail
+		nil,   // devices
 		false, // dryRun
 		userEnv,
 		"/path/to/distrobox-init",
@@ -576,6 +639,8 @@ func TestPodman_makeCreateCommandUnshareOptions(t *testing.T) {
 				tt.unshareIPC,
 				tt.unshareNetNS,
 				tt.unshareProcess,
+				false, // jail
+				nil,   // devices
 				false, // dryRun
 				userEnv,
 				"/path/to/distrobox-init",

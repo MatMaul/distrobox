@@ -928,7 +928,7 @@ Alternatively, you can use the nvidia\-container\-toolkit utility to set
 up the integration independently from the distrobox\[cq]s own flag.
 .\
 .\"
-.TH "DISTROBOX\-CREATE" "1" "Nov 2026" "Distrobox" "User Manual"
+.TH "DISTROBOX\-CREATE" "1" "Dec 2026" "Distrobox" "User Manual"
 .SH NAME
 .IP
 .EX
@@ -940,6 +940,9 @@ input name and image.
 The created container will be tightly integrated with the host, allowing
 sharing of the HOME directory of the user, external storage, external
 usb devices and graphical apps (X11/Wayland), and audio.
+.PP
+For a restricted container that only sees explicitly mounted paths (for
+example to run untrusted code or AI agents), see distrobox create\-jail.
 .SH SYNOPSIS
 \f[B]distrobox create\f[R]
 .IP
@@ -956,7 +959,9 @@ usb devices and graphical apps (X11/Wayland), and audio.
             this will be useful to either rename an existing distrobox or have multiple copies
             of the same environment.
 \-\-home/\-H:      select a custom HOME directory for the container. Useful to avoid host\[aq]s home littering with temp files.
-\-\-volume:       additional volumes to add to the container
+\-\-volume:       additional volumes to add to the container (repeatable).
+            A value without \[aq]:\[aq] is a host path mounted read\-write at the
+            same absolute path; use SOURCE:DEST[:ro|rw] otherwise.
 \-\-additional\-flags/\-a:  additional flags to pass to the container manager command
 \-\-additional\-packages/\-ap:  additional packages to install during initial container setup
 \-\-init\-hooks:       additional commands to execute at the end of container initialization
@@ -1127,9 +1132,14 @@ podman container inspect dev\-arch | jq \[aq].[0].HostConfig,.PidsLimit\[aq]
 .PP
 Additional volumes can be specified using the \f[CR]\-\-volume\f[R]
 flag.
-This flag follows the same standard as \f[CR]docker\f[R] and
-\f[CR]podman\f[R] to specify the mount point so
-\f[CR]\-\-volume SOURCE_PATH:DEST_PATH:MODE\f[R].
+The \f[CR]SOURCE_PATH:DEST_PATH:MODE\f[R] form follows the same standard
+as \f[CR]docker\f[R] and \f[CR]podman\f[R].
+As a shorthand, a value without \f[CR]:\f[R] is treated as a host path
+and mounted read\-write at the same absolute path (for example
+\f[CR]\-\-volume ./project\f[R] or \f[CR]\-\-volume folder\f[R]); it is
+never an anonymous volume.
+Use the \f[CR]SOURCE:DEST\f[R] form for a different destination or a
+named volume.
 .IP
 .EX
 distrobox create \-\-image docker.io/library/archlinux \-\-name dev\-arch \-\-volume /usr/share/:/var/test:ro
@@ -1196,8 +1206,7 @@ distrobox create \-i registry.fedoraproject.org/fedora:39 \-\-init \-\-additiona
 The \f[CR]\-\-init\f[R] flag is useful to create system containers,
 where the container acts more similar to a full VM than an
 application\-container.
-Inside you\[cq]ll have a separate init, user\-session, daemons and so
-on.
+Inside you\[cq]ll have a separate init, user\-session, daemons and so on.
 .PP
 The \f[CR]\-\-home\f[R] flag let\[cq]s you specify a custom HOME for the
 container.
@@ -1250,6 +1259,359 @@ Rockylinux
 Ubuntu 18.04 and newer
 .IP \[bu] 2
 Void Linux (glibc)
+'\" t
+.\
+.\"
+.TH "DISTROBOX\-CREATE\-JAIL" "1" "Dec 2026" "Distrobox" "User Manual"
+.SH NAME
+.IP
+.EX
+distrobox create\-jail
+.EE
+.SH DESCRIPTION
+\f[CR]distrobox create\-jail\f[R] creates a distrobox container that is
+deliberately less integrated with the host than a regular
+\f[CR]distrobox create\f[R] container.
+.PP
+Only the host paths passed with \f[CR]\-\-volume\f[R] are mounted.
+The host home, the host root filesystem (\f[CR]/run/host\f[R]),
+\f[CR]/dev\f[R], \f[CR]/sys\f[R] and \f[CR]/tmp\f[R] are \f[B]not\f[R]
+mounted by default.
+HOME lives inside the container unless \f[CR]\-\-home\f[R] is used.
+This makes the command suitable for running untrusted code, coding
+agents and other workloads that should only see an explicit set of
+directories.
+.PP
+A jail requires a rootless container manager (rootless podman, or
+rootless / userns\-remapped Docker).
+Rootful mode is refused: a rootful jail is not a security boundary.
+Use \f[CR]distrobox create \-\-root\f[R] if you really need root.
+.PP
+The rest of the distrobox commands keep working: \f[CR]enter\f[R],
+\f[CR]list\f[R], \f[CR]stop\f[R], \f[CR]upgrade\f[R], \f[CR]rm\f[R],
+\f[CR]generate\-entry\f[R] and shell completion treat jails like any
+other distrobox.
+The jail is recorded with the \f[CR]distrobox.jail=1\f[R] label.
+.PP
+See the jail security model for the threat model and the
+security/usability tradeoffs in detail.
+.SH SYNOPSIS
+\f[B]distrobox create\-jail\f[R]
+.IP
+.EX
+\-\-image/\-i:     image to use for the container  default: ${container_image_default}
+\-\-name/\-n:      name for the distrobox          default: ${container_name_default}
+\-\-hostname:     hostname for the distrobox      default: <container\-name>.$(uname \-n)
+\-\-pull/\-p:      pull the image even if it exists locally (implies \-\-yes)
+\-\-yes/\-Y:       non\-interactive, pull images without asking
+\-\-clone/\-c:     name of the distrobox container to use as base for a new container
+\-\-home/\-H:      mount a host directory as the container\(aqs HOME.
+            When omitted, HOME is created inside the container.
+\-\-volume:       host path to expose to the jail (repeatable).
+            Accepts PATH or SOURCE:DEST[:ro|rw]. A value without \(aq:\(aq is
+            always a host path (relative paths are resolved from the
+            current directory) and is mounted read\-write at the same
+            absolute path; it is never a named volume. In SOURCE:DEST, a
+            relative host path must start with ./ or ../; any other SOURCE
+            is treated as a named volume.
+\-\-device:       host device to expose (repeatable).
+            Accepts a /dev path or a runtime device spec.
+            Pass multiple devices as repeated flags; entries are not split
+            on commas, since commas can be part of a CDI device spec.
+            Short names: dri, kvm, snd, input, usb, fuse, tun, vhost\-net, vfio.
+\-\-share\-host\-dev\-sys:   bind\-mount the host\(aqs /dev and /sys into the jail
+\-\-share\-host\-ipc:   share the host IPC namespace with the jail
+\-\-share\-host\-pid:   share the host PID namespace with the jail
+            (ignored with \-\-init, which must own PID 1)
+\-\-unshare\-netns:    do not share the network namespace with the host
+\-\-unshare\-groups:   do not forward the user\(aqs additional groups into the container
+\-\-additional\-flags/\-a:  additional flags to pass to the container manager command
+\-\-additional\-packages/\-ap:  additional packages to install during initial container setup
+\-\-init\-hooks:       additional commands to execute at the end of container initialization
+\-\-pre\-init\-hooks:   additional commands to execute at the start of container initialization
+\-\-init/\-I:      use init system (like systemd) inside the container
+\-\-platform:     specify which platform to use, eg: linux/arm64
+\-\-no\-entry:     do not generate a container entry in the application list
+\-\-dry\-run/\-d:       only print the container manager command generated
+\-\-compatibility/\-C: show compatibility information and exit
+\-\-help/\-h:      show this message
+\-\-verbose/\-v:       show more verbosity
+\-\-version/\-V:       show version
+.EE
+.SH DEFAULTS
+A jail differs from a regular distrobox in these defaults:
+.PP
+.TS
+tab(@);
+lw(23.3n) lw(23.3n) lw(23.3n).
+T{
+Setting
+T}@T{
+\f[CR]create\f[R]
+T}@T{
+\f[CR]create\-jail\f[R]
+T}
+_
+T{
+Container manager
+T}@T{
+any
+T}@T{
+\f[B]rootless only\f[R]
+T}
+T{
+Host \f[CR]$HOME\f[R]
+T}@T{
+mounted read\-write
+T}@T{
+\f[B]not mounted\f[R]
+T}
+T{
+Host \f[CR]/\f[R] at \f[CR]/run/host\f[R]
+T}@T{
+mounted
+T}@T{
+\f[B]not mounted\f[R]
+T}
+T{
+Host \f[CR]/dev\f[R], \f[CR]/sys\f[R]
+T}@T{
+mounted
+T}@T{
+\f[B]not mounted\f[R] (opt\-in with \f[CR]\-\-share\-host\-dev\-sys\f[R]
+or \f[CR]\-\-device\f[R])
+T}
+T{
+Host \f[CR]/tmp\f[R]
+T}@T{
+mounted
+T}@T{
+\f[B]not mounted\f[R]
+T}
+T{
+Host PID namespace
+T}@T{
+shared
+T}@T{
+\f[B]isolated\f[R] (opt\-in with \f[CR]\-\-share\-host\-pid\f[R])
+T}
+T{
+Host IPC namespace
+T}@T{
+shared
+T}@T{
+\f[B]isolated\f[R] (opt\-in with \f[CR]\-\-share\-host\-ipc\f[R])
+T}
+T{
+Network namespace
+T}@T{
+shared
+T}@T{
+shared (opt\-out with \f[CR]\-\-unshare\-netns\f[R])
+T}
+T{
+Container HOME
+T}@T{
+host home
+T}@T{
+private inside the container
+T}
+T{
+Host root integrations
+T}@T{
+sockets, themes, fonts, nvidia
+T}@T{
+disabled
+T}
+.TE
+.PP
+The container still gets read\-only copies of \f[CR]/etc/hosts\f[R],
+\f[CR]/etc/resolv.conf\f[R], \f[CR]/etc/hostname\f[R] (when the hostname
+is not customized), \f[CR]/etc/localtime\f[R] and the host locale
+configuration, so name resolution, the clock and locale keep working
+transparently.
+.PP
+Device access requested with \f[CR]\-\-device\f[R] still follows the
+host\(cqs permissions and groups; a rootless jail cannot grant access to
+a device the invoking user cannot open on the host.
+.SH SECURITY MODEL
+The isolation boundary is the Linux user namespace used by the rootless
+container manager (rootless podman, or rootless / userns\-remapped
+Docker) plus the reduced set of mounts.
+In rootless mode, the container\(cqs \f[CR]root\f[R] is a subordinate
+UID on the host, so the capabilities granted to the container do not
+apply to host\-wide resources.
+.PP
+Jails are \f[B]not\f[R] a virtual machine or a hardened sandbox.
+In particular:
+.IP \(bu 2
+\f[CR]\-\-cap\-add ALL\f[R] and \f[CR]seccomp=unconfined\f[R] are used
+instead of \f[CR]\-\-privileged\f[R], because distrobox\-init needs to
+mount \f[CR]devpts\f[R] and set up the container user.
+The difference from \f[CR]\-\-privileged\f[R] is that host devices stay
+hidden unless requested with \f[CR]\-\-device\f[R].
+.IP \(bu 2
+SELinux confinement is disabled for the container
+(\f[CR]label=disable\f[R]) and AppArmor is unconfined, mirroring regular
+distrobox.
+This keeps host bind mounts usable without relabeling your files
+(\f[CR]:Z\f[R]), at the cost of the extra LSM layer.
+.IP \(bu 2
+The host network is shared by default, so the jail can reach the network
+and local services.
+Use \f[CR]\-\-unshare\-netns\f[R] if that is not desired.
+.IP \(bu 2
+Rootful container managers are refused.
+In rootful mode the container user could use sudo to reach real host
+root, so a rootful jail is not isolation.
+This includes a root login shell and a regular (non\-userns\-remapped)
+Docker daemon.
+.IP \(bu 2
+A container escape, a kernel bug in the user namespace, or a device
+granted with \f[CR]\-\-device\f[R] can still expose the host.
+Do not treat a jail as a guarantee.
+.SH EXAMPLES
+Run an agent against a single project directory:
+.IP
+.EX
+distrobox create\-jail \-\-image alpine:latest \-\-name agent \-\-volume \(ti/project
+distrobox enter agent
+.EE
+.PP
+Share the current directory at the same absolute path:
+.IP
+.EX
+distrobox create\-jail \-\-image alpine:latest \-\-name agent \-\-volume .
+.EE
+.PP
+Mount a source tree read\-only and a work directory read\-write:
+.IP
+.EX
+distrobox create\-jail \-\-image ubuntu:24.04 \-\-name sandbox \(rs
+    \-\-volume \(ti/src:/src:ro \-\-volume \(ti/work
+.EE
+.PP
+Share a GPU render node and KVM:
+.IP
+.EX
+distrobox create\-jail \-\-image fedora:latest \-\-name gpu\-agent \(rs
+    \-\-volume \(ti/models \-\-device dri \-\-device kvm
+.EE
+.PP
+Share an NVIDIA GPU through a container\-device\-interface (CDI) device
+(podman, requires CDI configuration on the host):
+.IP
+.EX
+distrobox create\-jail \-\-image nvidia/cuda:12.4.0\-base \-\-name cuda \(rs
+    \-\-device nvidia.com/gpu=all
+.EE
+.PP
+Use a host\-backed home that persists across container recreation:
+.IP
+.EX
+distrobox create\-jail \-\-image debian:stable \-\-name persistent \(rs
+    \-\-home \(ti/jails/persistent \-\-volume \(ti/work
+.EE
+.PP
+Run without host networking:
+.IP
+.EX
+distrobox create\-jail \-\-image alpine:latest \-\-name isolated \-\-unshare\-netns
+.EE
+.PP
+Print the generated container\-manager command without creating
+anything:
+.IP
+.EX
+distrobox create\-jail \-\-dry\-run \-\-image alpine:latest \-\-name test \(rs
+    \-\-volume \(ti/project \-\-device dri
+.EE
+.PP
+Use a manifest entry:
+.IP
+.EX
+[agent]
+image=alpine:latest
+jail=true
+volume=\(dq/home/user/project\(dq
+device=\(dqdri kvm\(dq
+.EE
+.SH CAVEATS
+.IP \(bu 2
+\f[CR]distrobox\-host\-exec\f[R],
+\f[CR]xdg\-open\f[R]/\f[CR]flatpak\f[R] forwarding and
+\f[CR]distrobox\-export\f[R] rely on \f[CR]/run/host\f[R], which a jail
+does not mount.
+They will not work unless you expose the paths they need explicitly.
+.IP \(bu 2
+\f[CR]\-\-nvidia\f[R] is not accepted by \f[CR]create\-jail\f[R].
+Use \f[CR]\-\-device\f[R] (for example a CDI device such as
+\f[CR]nvidia.com/gpu=all\f[R] with podman) or
+\f[CR]\-\-additional\-flags\f[R] for the container manager\(cqs own GPU
+flags.
+.IP \(bu 2
+\f[CR]DBX_CONTAINER_CUSTOM_HOME\f[R] and
+\f[CR]DBX_CONTAINER_HOME_PREFIX\f[R] are ignored when creating a jail,
+so configuration cannot silently expose a host home.
+Pass \f[CR]\-\-home\f[R] to opt in.
+.IP \(bu 2
+\f[CR]\-\-volume\f[R] sources must already exist.
+\f[CR]\(ti\f[R] is expanded.
+A value without \f[CR]:\f[R] is always a host path, so
+\f[CR]\-\-volume folder\f[R] mounts \f[CR]./folder\f[R].
+In \f[CR]SOURCE:DEST\f[R] form, a relative host path must start with
+\f[CR]./\f[R] or \f[CR]../\f[R]; a source without a path prefix (for
+example \f[CR]myvol:/data\f[R]) is a named volume, and a source that
+contains \f[CR]/\f[R] without starting with \f[CR].\f[R], \f[CR]/\f[R]
+or \f[CR]\(ti\f[R] (for example \f[CR]sub/dir:/data\f[R]) is rejected as
+ambiguous.
+Mounting the host root (\f[CR]\-\-volume /\f[R]) is rejected; mount the
+directories you need instead.
+.IP \(bu 2
+Jails do not apply CPU, memory or PID limits.
+Add the container manager\(cqs limits through
+\f[CR]\-\-additional\-flags\f[R] (for example
+\f[CR]\-\-additional\-flags \(dq\-\-memory 4g \-\-pids\-limit 512\(dq\f[R])
+when running untrusted workloads.
+.IP \(bu 2
+\f[CR]distrobox enter\f[R] starts in the container HOME when the current
+host directory is not visible inside the jail.
+When the directory is covered by a \f[CR]\-\-volume\f[R] mount, it is
+mapped to the corresponding destination path.
+.IP \(bu 2
+\f[CR]distrobox enter <missing\-jail>\f[R] offers to create a regular
+distrobox, not a jail.
+Create the jail explicitly first.
+.IP \(bu 2
+Rootless Docker may not support \f[CR]\-\-device\f[R]; prefer rootless
+podman for jails that need device access.
+A regular rootful Docker daemon is refused entirely.
+.IP \(bu 2
+Initful jails (\f[CR]\-\-init\f[R]) work best with rootless podman.
+Rootless Docker may need extra \f[CR]\-\-additional\-flags\f[R] to give
+systemd writable cgroups.
+.SH SEE ALSO
+.IP
+.EX
+man distrobox\-create
+man distrobox\-enter
+man distrobox\-assemble
+.EE
+.SH ENVIRONMENT VARIABLES
+.IP
+.EX
+DBX_CONTAINER_ALWAYS_PULL
+DBX_CONTAINER_IMAGE
+DBX_CONTAINER_MANAGER
+DBX_CONTAINER_NAME
+DBX_CONTAINER_HOSTNAME
+DBX_NON_INTERACTIVE
+DBX_SUDO_PROGRAM
+.EE
+.PP
+\f[CR]DBX_CONTAINER_CUSTOM_HOME\f[R] and
+\f[CR]DBX_CONTAINER_HOME_PREFIX\f[R] are intentionally ignored by
+\f[CR]create\-jail\f[R]; see the caveats above.
 .\
 .\"
 .TH "DISTROBOX\-ENTER" "1" "Nov 2026" "Distrobox" "User Manual"

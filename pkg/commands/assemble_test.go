@@ -61,6 +61,22 @@ func TestAssembleCommand_CreateSkipsExistingBox(t *testing.T) {
 	assert.Empty(t, mock.Spy.Remove, "skipping an existing box must not trigger cleanup")
 }
 
+func TestAssembleCommand_RejectsShareHostFlagsWithoutJail(t *testing.T) {
+	mock := &testutil.MockContainerManager{}
+	cmd := newTestAssembleCommand(mock)
+
+	err := cmd.Execute(context.Background(), commands.AssembleOptions{
+		Items: []manifest.Item{{
+			Name:         "box",
+			Image:        "alpine:3.21",
+			ShareHostPID: true,
+		}},
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "require jail=true")
+	assert.Empty(t, mock.Spy.Create, "no container must be created when share_host_* is set without jail")
+}
+
 func TestAssembleCommand_SetupBox_StartNowTrue(t *testing.T) {
 	mock := &testutil.MockContainerManager{}
 	cmd := newTestAssembleCommand(mock)

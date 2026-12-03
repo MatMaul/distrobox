@@ -84,6 +84,107 @@ func TestCreateCommand_Execute_AdditionalFlagsAreWordSplit(t *testing.T) {
 	assert.Equal(t, []string{"--label=name=test", "--label=stack=alpine"}, opts.AdditionalFlags)
 }
 
+func TestCreateCommand_Execute_JailRejectsRootfulManager(t *testing.T) {
+	rootless := false
+	mock := &testutil.MockContainerManager{IsRootlessResult: &rootless}
+	cmd := newTestCreateCommand(mock)
+
+	_, err := cmd.Execute(context.Background(), commands.CreateOptions{
+		ContainerImage: "alpine:latest",
+		ContainerName:  "jail",
+		Jail:           true,
+		NonInteractive: true,
+	})
+
+	require.ErrorIs(t, err, commands.ErrJailRequiresRootless)
+	assert.Empty(t, mock.Spy.Create, "no container must be created on a rootful manager")
+}
+
+func TestCreateCommand_Execute_JailRejectsRootfulOption(t *testing.T) {
+	rootless := true
+	mock := &testutil.MockContainerManager{IsRootlessResult: &rootless}
+	cmd := newTestCreateCommand(mock)
+
+	_, err := cmd.Execute(context.Background(), commands.CreateOptions{
+		ContainerImage: "alpine:latest",
+		ContainerName:  "jail",
+		Jail:           true,
+		Rootful:        true,
+		NonInteractive: true,
+	})
+
+	require.ErrorIs(t, err, commands.ErrJailRequiresRootless)
+	assert.Empty(t, mock.Spy.Create)
+}
+
+func TestCreateCommand_Execute_JailAcceptsRootlessManager(t *testing.T) {
+	rootless := true
+	mock := &testutil.MockContainerManager{IsRootlessResult: &rootless}
+	cmd := newTestCreateCommand(mock)
+
+	_, err := cmd.Execute(context.Background(), commands.CreateOptions{
+		ContainerImage: "alpine:latest",
+		ContainerName:  "jail",
+		Jail:           true,
+		NonInteractive: true,
+	})
+
+	require.NoError(t, err)
+	assert.Len(t, mock.Spy.IsRootless, 1)
+	assert.Len(t, mock.Spy.Create, 1)
+}
+
+func TestCreateCommand_Execute_DevicesRequireJail(t *testing.T) {
+	mock := &testutil.MockContainerManager{}
+	cmd := newTestCreateCommand(mock)
+
+	_, err := cmd.Execute(context.Background(), commands.CreateOptions{
+		ContainerImage: "alpine:latest",
+		ContainerName:  "box",
+		Devices:        []string{"/dev/kvm"},
+		NonInteractive: true,
+	})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "only supported for jail containers")
+	assert.Empty(t, mock.Spy.Create, "no container must be created when devices are set without jail")
+}
+
+func TestCreateCommand_Execute_BareVolumeNormalizedToBind(t *testing.T) {
+	dir := t.TempDir()
+	mock := &testutil.MockContainerManager{}
+	cmd := newTestCreateCommand(mock)
+
+	_, err := cmd.Execute(context.Background(), commands.CreateOptions{
+		ContainerImage:    "alpine:latest",
+		ContainerName:     "box",
+		AdditionalVolumes: []string{dir},
+		NonInteractive:    true,
+	})
+
+	require.NoError(t, err)
+	require.Len(t, mock.Spy.Create, 1)
+	opts := mock.Spy.Create[0][0].(containermanager.CreateOptions)
+	assert.Equal(t, []string{dir + ":" + dir}, opts.AdditionalVolumes)
+}
+
+func TestCreateCommand_Execute_SourceDestVolumeUnchanged(t *testing.T) {
+	mock := &testutil.MockContainerManager{}
+	cmd := newTestCreateCommand(mock)
+
+	_, err := cmd.Execute(context.Background(), commands.CreateOptions{
+		ContainerImage:    "alpine:latest",
+		ContainerName:     "box",
+		AdditionalVolumes: []string{"myvol:/data"},
+		NonInteractive:    true,
+	})
+
+	require.NoError(t, err)
+	require.Len(t, mock.Spy.Create, 1)
+	opts := mock.Spy.Create[0][0].(containermanager.CreateOptions)
+	assert.Equal(t, []string{"myvol:/data"}, opts.AdditionalVolumes)
+}
+
 func TestCreateCommand_Execute_AdditionalFlagsAcrossMultipleEntries(t *testing.T) {
 	mock := &testutil.MockContainerManager{}
 	cmd := newTestCreateCommand(mock)

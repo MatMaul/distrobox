@@ -266,7 +266,7 @@ else
 	# v1 subcommand compatibility: argv[0] dispatch via symlinks.
 	# Users (and desktop entries written by v1 distrobox-export) still
 	# invoke `distrobox-enter foo`; the binary routes by basename.
-	for sub in assemble create enter ephemeral generate-entry ls list rm stop upgrade; do
+	for sub in assemble create create-jail enter ephemeral generate-entry ls list rm stop upgrade; do
 		ln -sf distrobox "${bindir}/distrobox-${sub}"
 	done
 

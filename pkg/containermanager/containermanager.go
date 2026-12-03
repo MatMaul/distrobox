@@ -23,6 +23,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
@@ -75,6 +76,9 @@ const (
 	// VersionLabelKey is the container label used to record the distrobox
 	// schema version a container was created with.
 	VersionLabelKey = "distrobox.version"
+
+	// JailLabelKey marks a container created by `distrobox create-jail`.
+	JailLabelKey = "distrobox.jail"
 )
 
 type Container struct {
@@ -96,6 +100,8 @@ type InspectResult struct {
 	ContainerImage string
 	// Mounts are the bind mounts applied to the container
 	Mounts []MountInfo
+	// Devices are the host devices exposed to the container (e.g. "/dev/kvm").
+	Devices []string
 	// NetworkMode is the container's network mode (e.g., "host")
 	NetworkMode string
 	// IpcMode is the container's IPC mode (e.g., "host")
@@ -110,6 +116,10 @@ type InspectResult struct {
 	Env []string
 	// Labels is the full set of container labels, as key/value pairs.
 	Labels map[string]string
+	// Jail is true when the container was created in jail mode: the host home,
+	// host root, /dev, /sys and /tmp are not mounted unless explicitly asked
+	// for.
+	Jail bool
 }
 
 // MountInfo represents a single bind mount of a container.
@@ -143,6 +153,12 @@ type CreateOptions struct {
 	Init                    bool
 	Nvidia                  bool
 	DryRun                  bool
+	// Jail restricts the container to explicitly requested mounts and devices
+	// (see `distrobox create-jail`).
+	Jail bool
+	// Devices is the list of devices to expose through the container manager
+	// when Jail is set (e.g. /dev/kvm, /dev/dri).
+	Devices []string
 	// ScriptsDir is the directory where helper scripts (distrobox-init,
 	// distrobox-export, distrobox-host-exec) are stored. It is resolved
 	// by config.Values.ScriptsDir and passed through so the provider can
@@ -242,6 +258,10 @@ type ContainerManager interface {
 	// container with no distrobox.version label is treated as schema
 	// version 0, so it always needs migration.
 	NeedsMigration(ctx context.Context, containerName string) (bool, error)
+	// IsRootless reports whether the container manager runs containers in a
+	// user namespace. create-jail refuses to run on a rootful manager, where a
+	// jail would not be a security boundary.
+	IsRootless(ctx context.Context) (bool, error)
 }
 
 func PathExists(path string) bool {
@@ -418,23 +438,112 @@ func GetWorkDir(containerHome string, noWorkDir bool) (string, error) {
 		return "", fmt.Errorf("error getting working dir: %w", err)
 	}
 
+	return workDirFor(workDir, containerHome, noWorkDir), nil
+}
+
+// GetWorkDirForContainer is GetWorkDir with jail awareness. A jail does not
+// mount the host root at /run/host, so the classic "/run/host" + host-cwd
+// fallback would point at a path that does not exist inside the container.
+// Instead, map the host cwd through the container's bind mounts, falling back
+// to the container home when the cwd is not exposed to the jail.
+func GetWorkDirForContainer(
+	containerHome string,
+	noWorkDir bool,
+	jail bool,
+	mounts []MountInfo,
+) (string, error) {
+	workDir, err := os.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("error getting working dir: %w", err)
+	}
+
+	if jail {
+		return jailWorkDir(workDir, containerHome, noWorkDir, mounts), nil
+	}
+
+	return workDirFor(workDir, containerHome, noWorkDir), nil
+}
+
+func workDirFor(workDir, containerHome string, noWorkDir bool) string {
 	if noWorkDir {
-		return containerHome, nil
+		return containerHome
 	}
 
 	if workDir == "" && containerHome == "" {
-		return "/", nil
+		return "/"
 	}
 
 	if workDir == "" {
-		return containerHome, nil
+		return containerHome
 	}
 
 	if !strings.Contains(workDir, containerHome) {
-		return "/run/host" + workDir, nil
+		return "/run/host" + workDir
 	}
 
-	return workDir, nil
+	return workDir
+}
+
+// jailWorkDir maps the host working directory into the jail. We look for the
+// bind mount that covers it (longest source wins) and rewrite it to the mount's
+// destination. A private jail home is not a mount, so a cwd under the host home
+// path falls back to the container home instead of pointing at an unmounted
+// host directory. When nothing matches, the container home is used.
+func jailWorkDir(hostWorkDir, containerHome string, noWorkDir bool, mounts []MountInfo) string {
+	if noWorkDir || hostWorkDir == "" {
+		return containerHome
+	}
+
+	candidates := []string{filepath.Clean(hostWorkDir)}
+	if resolved, err := filepath.EvalSymlinks(hostWorkDir); err == nil && resolved != candidates[0] {
+		candidates = append(candidates, resolved)
+	}
+
+	bestLen := 0
+	mapped := ""
+	for _, mount := range mounts {
+		if mount.Source == "" || mount.Destination == "" || filepath.Clean(mount.Source) == "/" {
+			continue
+		}
+		if candidateDest, sourceLen, ok := mapWorkDirCandidate(candidates, mount); ok && sourceLen > bestLen {
+			bestLen = sourceLen
+			mapped = candidateDest
+		}
+	}
+
+	if mapped != "" {
+		return mapped
+	}
+
+	return containerHome
+}
+
+// mapWorkDirCandidate returns the container path for a host candidate covered
+// by mount, along with the length of the matching source (so callers can prefer
+// the most specific mount).
+func mapWorkDirCandidate(candidates []string, mount MountInfo) (string, int, bool) {
+	source := filepath.Clean(mount.Source)
+	sources := []string{source}
+	if resolved, err := filepath.EvalSymlinks(source); err == nil && resolved != source {
+		sources = append(sources, resolved)
+	}
+
+	bestLen := 0
+	mapped := ""
+	for _, candidate := range candidates {
+		for _, src := range sources {
+			if candidate != src && !strings.HasPrefix(candidate, src+"/") {
+				continue
+			}
+			rel := strings.TrimPrefix(candidate, src)
+			if len(src) > bestLen {
+				bestLen = len(src)
+				mapped = filepath.Join(mount.Destination, rel)
+			}
+		}
+	}
+
+	return mapped, bestLen, mapped != ""
 }
 
 func BuildCommandArgs(customCommand []string, user string, noTTY bool, unshareGroups bool) []string {

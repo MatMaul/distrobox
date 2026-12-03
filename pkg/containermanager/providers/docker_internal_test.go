@@ -71,6 +71,8 @@ func TestDocker_makeCreateCommand(t *testing.T) {
 		false,                         // unshareIPC
 		false,                         // unshareNetNS
 		false,                         // unshareProcess
+		false,                         // jail
+		nil,                           // devices
 		userEnv,                       // userEnv
 		"/path/to/distrobox-init",     // distroboxInitPath
 		"/path/to/distrobox-export",   // distroboxExportPath
@@ -150,6 +152,46 @@ func TestDocker_makeCreateCommand(t *testing.T) {
 	got := oneline(strings.Join(cmd, " "))
 
 	assert.Equal(t, expected, got)
+}
+
+func TestDocker_makeCreateCommandJail(t *testing.T) {
+	docker := NewDocker(false, "sudo", false)
+	userEnv := &userenv.UserEnvironment{User: "user", UserID: "1000", GroupID: "1000", Home: "/home/user", Shell: "/bin/sh"}
+
+	cmd := docker.makeCreateCommand(
+		"jail", "alpine",
+		[]string{}, "jail-host", []string{}, []string{"/work:/work"},
+		"", "",
+		false, false, "", "",
+		false, true, false, true, false, true,
+		true,                 // jail
+		[]string{"/dev/kvm"}, // devices
+		userEnv,
+		"/path/to/distrobox-init", "/path/to/distrobox-export", "/path/to/distrobox-hostexec",
+	)
+	cmdStr := strings.Join(cmd, " ")
+
+	for _, flag := range []string{
+		"--cap-add ALL",
+		"--security-opt seccomp=unconfined",
+		"--label distrobox.jail=1",
+		"--volume /dev/null:/run/.distrobox.jail:ro",
+		"--device /dev/kvm",
+		"--volume /work:/work",
+	} {
+		assert.Contains(t, cmdStr, flag)
+	}
+
+	for _, flag := range []string{
+		"--privileged",
+		"--volume /home/user:/home/user",
+		"--volume /:/run/host",
+		"--volume /dev:/dev",
+		"--volume /sys:/sys",
+		"--volume /tmp:/tmp",
+	} {
+		assert.NotContains(t, cmdStr, flag)
+	}
 }
 
 func TestBuildContainerPath(t *testing.T) {
@@ -584,6 +626,7 @@ func TestDockerInspectContainer(t *testing.T) {
 				NetworkMode:     "host",
 				IpcMode:         "host",
 				PidMode:         "host",
+				Devices:         []string{"/dev/kvm"},
 				// Docker exposes the entrypoint args as Config.Cmd, so the
 				// top-level Args field must be ignored.
 				Cmd: []string{"/usr/bin/entrypoint", "my-box", "init", "--nvidia"},
@@ -724,7 +767,10 @@ func dockerFakeInspectFullJSON() string {
   "HostConfig": {
     "NetworkMode": "host",
     "IpcMode": "host",
-    "PidMode": "host"
+    "PidMode": "host",
+    "Devices": [
+      {"PathOnHost": "/dev/kvm", "PathInContainer": "/dev/kvm", "CgroupPermissions": "rwm"}
+    ]
   },
   "Mounts": [
     {

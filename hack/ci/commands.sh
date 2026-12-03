@@ -68,6 +68,20 @@ count()
 {
 	engine ps -a -q 2> /dev/null | wc -l | tr -d ' '
 }
+jail_capable()
+{
+	case "${MODE}" in
+		podman)
+			[ "$(engine info --format '{{.Host.Security.Rootless}}' 2> /dev/null)" = "true" ]
+			;;
+		docker)
+			engine info --format '{{json .SecurityOptions}}' 2> /dev/null | grep -qE 'name=rootless|name=userns'
+			;;
+		*)
+			return 1
+			;;
+	esac
+}
 warmup()
 {
 	dbx enter --name "${1}" -- true < /dev/null > /dev/null 2>&1 || true
@@ -191,6 +205,38 @@ else
 	fail "rm --rm-home removes the custom home" "no box created"
 fi
 rm -rf "${chome%/*}"
+
+# ---- create-jail: only explicit mounts are visible ----
+# create-jail refuses rootful managers, so skip on a rootful daemon (typical for
+# Docker on CI) instead of turning the refusal into a test failure.
+if jail_capable; then
+	jbox="dbx-cmd-jail"
+	jvol="$(mktemp -d)"
+	: > "${jvol}/jailfile"
+	leak="${HOME}/.dbx-jail-leak-$$"
+	: > "${leak}"
+	if jout="$(dbx create-jail --yes --no-entry --image "${IMAGE}" --name "${jbox}" \
+		--volume "${jvol}:/mnt/vol" < /dev/null 2>&1)"; then
+		pass "create-jail"
+		warmup "${jbox}"
+		ok "jail mounts an explicit volume" dbx enter --name "${jbox}" -- test -f /mnt/vol/jailfile
+		overlap="$(enter_out "${jbox}" sh -c "test -e '${leak}' && printf leaked || printf clean")"
+		eq "jail does not mount the host home" "${overlap}" "clean"
+		home="$(enter_out "${jbox}" printenv HOME)"
+		if [ -n "${home}" ] && dbx enter --name "${jbox}" -- test -d "${home}" < /dev/null > /dev/null 2>&1; then
+			pass "jail creates a HOME inside the container"
+		else
+			fail "jail creates a HOME inside the container" "HOME='${home}' is not a directory"
+		fi
+	else
+		fail "create-jail" "${jout}"
+	fi
+	rm -f "${leak}"
+	dbx rm --force "${jbox}" < /dev/null > /dev/null 2>&1 || true
+	rm -rf "${jvol}"
+else
+	printf '  \033[1;33mSKIP\033[0m create-jail (container manager is rootful)\n'
+fi
 
 # ---- assemble: create/rm boxes from a manifest ----
 mani="$(mktemp)"

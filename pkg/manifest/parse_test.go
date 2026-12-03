@@ -59,6 +59,29 @@ start_now=true
 	assert.True(t, parsed[0].StartNow)
 }
 
+func TestParse_Jail(t *testing.T) {
+	rawManifest := `
+[agent]
+image=alpine:latest
+jail=true
+volume="/host/project"
+device="dri kvm"
+share_host_pid=true
+`
+
+	manifestPath := t.TempDir() + "/manifest.ini"
+	require.NoError(t, os.WriteFile(manifestPath, []byte(rawManifest), 0o644))
+
+	parsed, err := manifest.Parse(t.Context(), manifestPath)
+	require.NoError(t, err)
+	require.Len(t, parsed, 1)
+
+	assert.True(t, parsed[0].Jail)
+	assert.Equal(t, []string{"/host/project"}, parsed[0].Volumes)
+	assert.Equal(t, []string{"dri", "kvm"}, parsed[0].Devices)
+	assert.True(t, parsed[0].ShareHostPID)
+}
+
 func TestParse_SkipUnknownKeys(t *testing.T) {
 	rawManifest := `
 [distrodev]

@@ -112,8 +112,9 @@ of the same environment.`,
 				Usage:   "select a custom HOME directory for the container. Useful to avoid host's home littering with temp files.",
 			},
 			&cli.StringSliceFlag{
-				Name:  "volume",
-				Usage: "additional volumes to add to the container",
+				Name: "volume",
+				Usage: `additional volumes to add to the container.
+	a value without ':' is a host path mounted at the same absolute path; use SOURCE:DEST[:ro|rw] otherwise`,
 			},
 			&cli.StringSliceFlag{
 				Name:    "additional-flags",
@@ -198,6 +199,13 @@ may require additional packages depending on the container image: https://github
 }
 
 func createAction(ctx context.Context, cmd *cli.Command, cfg *config.Values) error {
+	return runCreateAction(ctx, cmd, cfg, false)
+}
+
+// runCreateAction is shared by `create` and `create-jail`. The jail flag changes
+// the isolation defaults and which flags are read, but the pull/create/entry
+// pipeline is identical.
+func runCreateAction(ctx context.Context, cmd *cli.Command, cfg *config.Values, jail bool) error {
 	if cmd.Bool("compatibility") {
 		err := showCompatibility(ctx)
 		if err != nil {
@@ -211,24 +219,90 @@ func createAction(ctx context.Context, cmd *cli.Command, cfg *config.Values) err
 		return errors.New("container manager not found in context")
 	}
 
+	opts := buildCreateOptions(cmd, cfg, jail)
+
+	progress := ui.NewProgress(os.Stderr)
+	prompter := ui.NewPrompter(*bufio.NewReader(os.Stdin), os.Stdout)
+
+	createCmd := commands.NewCreateCommand(cfg, containerManager, progress, prompter)
+	result, err := createCmd.Execute(ctx, opts)
+
+	var containerAlreadyExistsErr *commands.ContainerAlreadyExistsError
+	if errors.As(err, &containerAlreadyExistsErr) {
+		printContainerAlreadyExists(progress, containerAlreadyExistsErr.ContainerName, opts.Rootful)
+	}
+
+	if errors.Is(err, commands.ErrImagePullAbortedByUser) {
+		progress.Finalize("next time, pull the image first")
+		return nil
+	}
+
+	if err != nil {
+		return fmt.Errorf("create command failed: %w", err)
+	}
+
+	if !opts.DryRun {
+		if jail {
+			printJailCompleted(progress, result.ContainerName)
+		} else {
+			printCreateCompleted(progress, result.ContainerName, opts.Rootful)
+		}
+	}
+
+	return nil
+}
+
+// buildCreateOptions maps the CLI flags onto the command-layer options. The jail
+// flag changes the isolation defaults and which flags are read.
+func buildCreateOptions(cmd *cli.Command, cfg *config.Values, jail bool) commands.CreateOptions {
 	generateEntry := cfg.GenerateEntry && !cmd.Bool("no-entry")
+
+	unshareNetNs := cmd.Bool("unshare-netns")
+	unshareGroups := cmd.Bool("unshare-groups") || cmd.Bool("init")
+	var unshareDevsys, unshareIpc, unshareProcess bool
+	if jail {
+		// A jail isolates the namespaces that leak host state by default; the
+		// share-host-* flags are the explicit opt-outs.
+		unshareDevsys = !cmd.Bool("share-host-dev-sys")
+		unshareIpc = !cmd.Bool("share-host-ipc")
+		// --init must own PID 1, so it always isolates the PID namespace.
+		unshareProcess = !cmd.Bool("share-host-pid") || cmd.Bool("init")
+	} else {
+		unshareNetNs = unshareNetNs || cmd.Bool("unshare-all")
+		unshareDevsys = cmd.Bool("unshare-devsys") || cmd.Bool("unshare-all")
+		unshareIpc = cmd.Bool("unshare-ipc") || cmd.Bool("unshare-all")
+		unshareProcess = cmd.Bool("unshare-process") || cmd.Bool("unshare-all") || cmd.Bool("init")
+		unshareGroups = unshareGroups || cmd.Bool("unshare-all")
+	}
+
+	customHome := cmd.String("home")
+	homePrefix := cfg.ContainerHomePrefix
+	if jail {
+		// Do not inherit DBX_CONTAINER_CUSTOM_HOME / DBX_CONTAINER_HOME_PREFIX:
+		// a jail's HOME must stay inside the container unless the user asks
+		// for a host-backed home explicitly.
+		homePrefix = ""
+		if !cmd.IsSet("home") {
+			customHome = ""
+		}
+	}
 
 	opts := commands.CreateOptions{
 		ContainerImage:          cmd.String("image"),
 		ContainerName:           cmd.String("name"),
 		ContainerHostname:       cmd.String("hostname"),
-		ContainerHomePrefix:     cfg.ContainerHomePrefix,
+		ContainerHomePrefix:     homePrefix,
 		ContainerClone:          cmd.String("clone"),
-		UnshareNetNs:            cmd.Bool("unshare-netns") || cmd.Bool("unshare-all"),
-		UnshareDevsys:           cmd.Bool("unshare-devsys") || cmd.Bool("unshare-all"),
-		UnshareGroups:           cmd.Bool("unshare-groups") || cmd.Bool("unshare-all") || cmd.Bool("init"),
-		UnshareIpc:              cmd.Bool("unshare-ipc") || cmd.Bool("unshare-all"),
-		UnshareProcess:          cmd.Bool("unshare-process") || cmd.Bool("unshare-all") || cmd.Bool("init"),
+		UnshareNetNs:            unshareNetNs,
+		UnshareDevsys:           unshareDevsys,
+		UnshareGroups:           unshareGroups,
+		UnshareIpc:              unshareIpc,
+		UnshareProcess:          unshareProcess,
 		AdditionalFlags:         cmd.StringSlice("additional-flags"),
 		AdditionalVolumes:       cmd.StringSlice("volume"),
 		AdditionalPackages:      cmd.StringSlice("additional-packages"),
 		Nopasswd:                cmd.Bool("absolutely-disable-root-password-i-am-really-positively-sure"),
-		ContainerUserCustomHome: cmd.String("home"),
+		ContainerUserCustomHome: customHome,
 		Init:                    cmd.Bool("init"),
 		Nvidia:                  cmd.Bool("nvidia"),
 		ContainerInitHook:       cmd.String("init-hooks"),
@@ -239,6 +313,8 @@ func createAction(ctx context.Context, cmd *cli.Command, cfg *config.Values) err
 		Rootful:                 cmd.Bool("root"),
 		ContainerAlwaysPull:     cmd.Bool("pull"),
 		NonInteractive:          cmd.Bool("yes"),
+		Jail:                    jail,
+		Devices:                 cmd.StringSlice("device"),
 	}
 
 	// Setting Value: to the resolved default (so --help is honest) means
@@ -262,31 +338,7 @@ func createAction(ctx context.Context, cmd *cli.Command, cfg *config.Values) err
 		opts.ContainerName = positional
 	}
 
-	progress := ui.NewProgress(os.Stderr)
-	prompter := ui.NewPrompter(*bufio.NewReader(os.Stdin), os.Stdout)
-
-	createCmd := commands.NewCreateCommand(cfg, containerManager, progress, prompter)
-	result, err := createCmd.Execute(ctx, opts)
-
-	var containerAlreadyExistsErr *commands.ContainerAlreadyExistsError
-	if errors.As(err, &containerAlreadyExistsErr) {
-		printContainerAlreadyExists(progress, containerAlreadyExistsErr.ContainerName, opts.Rootful)
-	}
-
-	if errors.Is(err, commands.ErrImagePullAbortedByUser) {
-		progress.Finalize("next time, pull the image first")
-		return nil
-	}
-
-	if err != nil {
-		return fmt.Errorf("create command failed: %w", err)
-	}
-
-	if !opts.DryRun {
-		printCreateCompleted(progress, result.ContainerName, opts.Rootful)
-	}
-
-	return nil
+	return opts
 }
 
 func printCreateCompleted(progress *ui.Progress, containerName string, rootful bool) {

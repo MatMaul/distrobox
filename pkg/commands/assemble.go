@@ -158,17 +158,39 @@ func (ac *AssembleCommand) replaceItem(ctx context.Context, item manifest.Item, 
 }
 
 func (ac *AssembleCommand) createItem(ctx context.Context, item manifest.Item, dryRun bool) error {
+	if !item.Jail && (item.ShareHostDevSys || item.ShareHostIPC || item.ShareHostPID) {
+		return fmt.Errorf(
+			"%s: share_host_dev_sys, share_host_ipc and share_host_pid require jail=true",
+			item.Name,
+		)
+	}
+
 	ac.progress.Next("Creating %s...", item.Name)
+
+	unshareNetNs := item.UnshareNetns || item.UnshareAll
+	unshareGroups := item.UnshareGroups || item.UnshareAll || item.Init
+	unshareDevsys := item.UnshareDevsys || item.UnshareAll
+	unshareIpc := item.UnshareIPC || item.UnshareAll
+	unshareProcess := item.UnshareProcess || item.UnshareAll || item.Init
+	if item.Jail {
+		// Mirror the CLI defaults: a jail isolates devsys, IPC and PID unless
+		// the manifest explicitly asks to share them. --init must own PID 1,
+		// so it always isolates the PID namespace.
+		unshareDevsys = !item.ShareHostDevSys
+		unshareIpc = !item.ShareHostIPC
+		unshareProcess = !item.ShareHostPID || item.Init
+	}
+
 	opts := CreateOptions{
 		ContainerClone:          item.Clone,
 		ContainerName:           item.Name,
 		ContainerImage:          item.Image,
 		ContainerHostname:       item.Hostname,
-		UnshareNetNs:            item.UnshareNetns || item.UnshareAll,
-		UnshareDevsys:           item.UnshareDevsys || item.UnshareAll,
-		UnshareGroups:           item.UnshareGroups || item.UnshareAll || item.Init,
-		UnshareIpc:              item.UnshareIPC || item.UnshareAll,
-		UnshareProcess:          item.UnshareProcess || item.UnshareAll || item.Init,
+		UnshareNetNs:            unshareNetNs,
+		UnshareDevsys:           unshareDevsys,
+		UnshareGroups:           unshareGroups,
+		UnshareIpc:              unshareIpc,
+		UnshareProcess:          unshareProcess,
 		AdditionalFlags:         item.AdditionalFlags,
 		AdditionalVolumes:       item.Volumes,
 		AdditionalPackages:      item.AdditionalPackages,
@@ -177,6 +199,8 @@ func (ac *AssembleCommand) createItem(ctx context.Context, item manifest.Item, d
 		ContainerUserCustomHome: item.Home,
 		Init:                    item.Init,
 		Nvidia:                  item.Nvidia,
+		Jail:                    item.Jail,
+		Devices:                 item.Devices,
 		GenerateEntry:           item.Entry,
 		Rootful:                 item.Root,
 		DryRun:                  dryRun,

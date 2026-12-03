@@ -129,3 +129,4 @@ func (s *listSpy) Commit(_ context.Context, _, _ string) error { panic("not used
 func (s *listSpy) NeedsMigration(_ context.Context, _ string) (bool, error) {
 	panic("not used")
 }
+func (s *listSpy) IsRootless(_ context.Context) (bool, error) { panic("not used") }

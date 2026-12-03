@@ -42,6 +42,7 @@ type ContainerManagerSpy struct {
 	ImageExists      [][]any
 	PullImage        [][]any
 	NeedsMigration   [][]any
+	IsRootless       [][]any
 }
 
 // MockContainerManager is a no-op container manager for testing.
@@ -71,6 +72,9 @@ type MockContainerManager struct {
 	ListContainersResult   []containermanager.Container
 	InspectContainerResult *containermanager.InspectResult
 	NeedsMigrationResult   *bool
+	// IsRootlessResult overrides IsRootless. When nil, the mock reports
+	// rootless for non-root managers.
+	IsRootlessResult *bool
 }
 
 func (m *MockContainerManager) Name() string {
@@ -90,6 +94,7 @@ func (m *MockContainerManager) CloneAsRoot() containermanager.ContainerManager {
 			ListContainersResult:   m.ListContainersResult,
 			InspectContainerResult: m.InspectContainerResult,
 			NeedsMigrationResult:   m.NeedsMigrationResult,
+			IsRootlessResult:       m.IsRootlessResult,
 		}
 	}
 	return m.RootClone
@@ -152,6 +157,14 @@ func (m *MockContainerManager) NeedsMigration(_ context.Context, containerName s
 	// Default: a fresh mock container looks like it needs migration
 	// (no version label set on InspectContainerResult).
 	return true, nil
+}
+
+func (m *MockContainerManager) IsRootless(_ context.Context) (bool, error) {
+	m.Spy.IsRootless = append(m.Spy.IsRootless, []any{})
+	if m.IsRootlessResult != nil {
+		return *m.IsRootlessResult, nil
+	}
+	return !m.Root, nil
 }
 
 func (m *MockContainerManager) ImageExists(_ context.Context, imageName string) bool {

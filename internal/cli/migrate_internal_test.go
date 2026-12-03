@@ -87,6 +87,9 @@ func (s *migrateSpyContainerManager) NeedsMigration(_ context.Context, _ string)
 	}
 	return true, nil
 }
+func (s *migrateSpyContainerManager) IsRootless(_ context.Context) (bool, error) {
+	return true, nil
+}
 
 // runMigrate runs the migrate subcommand with the given argv (starting from
 // "migrate") against a spy container manager. It returns the spy so the

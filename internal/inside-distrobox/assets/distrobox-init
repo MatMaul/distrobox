@@ -75,6 +75,7 @@ rootful=0
 upgrade=0
 verbose=0
 version="1.8.2.5"
+jail=0
 
 # show_help will print usage to stdout.
 # Arguments:
@@ -203,6 +204,18 @@ while :; do
 			break ;;
 	esac
 done
+
+# A jail does not mount the host root at /run/host. Disabling the automatic
+# host integrations here keeps the container to the mounts the user passed
+# explicitly, even if the image already contains a /run/host directory.
+if [ -e /run/.distrobox.jail ]; then
+	jail=1
+	HOST_MOUNTS=""
+	# /etc/localtime is mounted read-only by create-jail. Keep it in the
+	# read-only list so package managers do not try to overwrite it.
+	HOST_MOUNTS_RO="/etc/localtime"
+	HOST_MOUNTS_RO_INIT=""
+fi
 
 # Check we're running inside a container and not on the host
 if [ ! -f /run/.containerenv ] && [ ! -f /.dockerenv ] && [ -z "${container:-}" ]; then
@@ -1948,13 +1961,16 @@ fi
 SHELL="$(command -v "${shell_pkg}")"
 
 # Attempt to download host-spawn during init, we don't care if it fails, so let's
-# continue in that case
-/usr/bin/distrobox-host-exec -Y test 2> /dev/null > /dev/null || :
+# continue in that case. Jails do not mount the host, so there is nothing to
+# spawn into.
+if [ "${jail}" -eq 0 ]; then
+	/usr/bin/distrobox-host-exec -Y test 2> /dev/null > /dev/null || :
+fi
 
 # If xdg-open is not present and we don't have an init system, do a link of it.
 # This is handy to handle opening of links, files and apps from inside the container
-# into the host.
-if [ "${init}" -eq 0 ] && ! command -v xdg-open; then
+# into the host. Jails skip host integration.
+if [ "${jail}" -eq 0 ] && [ "${init}" -eq 0 ] && ! command -v xdg-open; then
 	mkdir -p /usr/local/bin/
 	ln -sf /usr/bin/distrobox-host-exec /usr/local/bin/xdg-open
 fi
@@ -1963,7 +1979,7 @@ fi
 # links, files and apps from inside the container into the host.
 # Note: we're using /usr/bin instead of /usr/local/bin because xdg-open will read
 # the desktopfile, which will contain an absolute path of /usr/bin/flatpak
-if ! command -v flatpak; then
+if [ "${jail}" -eq 0 ] && ! command -v flatpak; then
 	ln -sf /usr/bin/distrobox-host-exec /usr/bin/flatpak
 fi
 
@@ -2038,7 +2054,7 @@ printf "distrobox: Setting up read-write mounts...\n"
 # On some ostree systems, home is in /var/home, but most of the software expects
 # it to be in /home. In the hosts systems this is fixed by using a symlink.
 # Do something similar here with a bind mount.
-if [ -e "/var/home/${container_user_name}" ]; then
+if [ "${jail}" -eq 0 ] && [ -e "/var/home/${container_user_name}" ]; then
 	if ! mount_bind "/run/host/var/home/${container_user_name}" "/home/${container_user_name}"; then
 		printf "Warning: Cannot bind mount %s to /run/host%s\n" "/var/home" "/home"
 	fi
@@ -2065,20 +2081,23 @@ printf "distrobox: Setting up host's sockets integration...\n"
 #
 # for example using `podman --remote` to control the host's podman from inside
 # the container or accessing docker and libvirt sockets.
-host_sockets="$(find /run/host/run \
-	-xdev \
-	-path /run/host/run/media -prune -o \
-	-path /run/host/run/timeshift -prune -o \
-	-name 'user' -prune -o \
-	-name 'bees' -prune -o \
-	-name 'nscd' -prune -o \
-	-name 'schroot' -prune -o \
-	-name 'system_bus_socket' -prune -o \
-	-name 'io.systemd.Multiplexer' -prune -o \
-	-name 'io.systemd.DropIn' -prune -o \
-	-name 'io.systemd.NameServiceSwitch' -prune -o \
-	-type s -print \
-	2> /dev/null || :)"
+host_sockets=""
+if [ "${jail}" -eq 0 ]; then
+	host_sockets="$(find /run/host/run \
+		-xdev \
+		-path /run/host/run/media -prune -o \
+		-path /run/host/run/timeshift -prune -o \
+		-name 'user' -prune -o \
+		-name 'bees' -prune -o \
+		-name 'nscd' -prune -o \
+		-name 'schroot' -prune -o \
+		-name 'system_bus_socket' -prune -o \
+		-name 'io.systemd.Multiplexer' -prune -o \
+		-name 'io.systemd.DropIn' -prune -o \
+		-name 'io.systemd.NameServiceSwitch' -prune -o \
+		-type s -print \
+		2> /dev/null || :)"
+fi
 
 # we're excluding system dbus socket, nscd socket and systemd-userdbd sockets here. Including them will
 # create many problems with package managers thinking they have access to
@@ -2138,7 +2157,7 @@ mirror_host_ro()
 }
 
 # If --nvidia, we try to integrate host's nvidia drivers in to the guest
-if [ "${nvidia}" -eq 1 ]; then
+if [ "${nvidia}" -eq 1 ] && [ "${jail}" -eq 0 ]; then
 	printf "distrobox: Setting up host's nvidia integration...\n"
 	# This phase mounts every nvidia library and driver, and with xtrace on
 	# that is thousands of lines. systemd-journald's default rate limit
@@ -2325,17 +2344,19 @@ printf "distrobox: Integrating host's themes, icons, fonts...\n"
 # Themes and icons integration works using a bind mount inside the container
 # of the host's themes and icons directory. This ensures that the host's home will
 # not be littered with files and directories and broken symlinks.
-if ! mount_bind "/run/host/usr/share/themes" "/usr/local/share/themes"; then
-	printf "Warning: Cannot bind mount /run/host/usr/share/themes to /usr/local/share/themes\n"
-	printf "Warning: Themes integration with the host is disabled.\n"
-fi
-if ! mount_bind "/run/host/usr/share/icons" "/usr/local/share/icons"; then
-	printf "Warning: Cannot bind mount /run/host/usr/share/icons to /usr/local/share/icons\n"
-	printf "Warning: Icons integration with the host is disabled.\n"
-fi
-if ! mount_bind "/run/host/usr/share/fonts" "/usr/local/share/fonts"; then
-	printf "Warning: Cannot bind mount /run/host/usr/share/fonts to /usr/local/share/fonts\n"
-	printf "Warning: Fonts integration with the host is disabled.\n"
+if [ "${jail}" -eq 0 ]; then
+	if ! mount_bind "/run/host/usr/share/themes" "/usr/local/share/themes"; then
+		printf "Warning: Cannot bind mount /run/host/usr/share/themes to /usr/local/share/themes\n"
+		printf "Warning: Themes integration with the host is disabled.\n"
+	fi
+	if ! mount_bind "/run/host/usr/share/icons" "/usr/local/share/icons"; then
+		printf "Warning: Cannot bind mount /run/host/usr/share/icons to /usr/local/share/icons\n"
+		printf "Warning: Icons integration with the host is disabled.\n"
+	fi
+	if ! mount_bind "/run/host/usr/share/fonts" "/usr/local/share/fonts"; then
+		printf "Warning: Cannot bind mount /run/host/usr/share/fonts to /usr/local/share/fonts\n"
+		printf "Warning: Fonts integration with the host is disabled.\n"
+	fi
 fi
 ###############################################################################
 
@@ -2369,31 +2390,40 @@ test -z "\${XDG_RUNTIME_DIR:-}" && export XDG_RUNTIME_DIR="/run/user/\$(id -ru)"
 test -z "\${DBUS_SESSION_BUS_ADDRESS:-}" && export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/\$(id -ru)/bus"
 
 # Ensure we have these two variables from the host, so that graphical apps
-# also work in case we use a login session
-if [ -z "\$XAUTHORITY" ]; then
-    export XAUTHORITY="\$(host-spawn sh -c "printf "%s" \\\$XAUTHORITY")"
-    # if the variable is still empty, unset it, because empty it could be harmful
-    [ -z "\$XAUTHORITY" ] && unset XAUTHORITY
-fi
-if [ -z "\$XAUTHLOCALHOSTNAME" ]; then
-    export XAUTHLOCALHOSTNAME="\$(host-spawn sh -c "printf "%s" \\\$XAUTHLOCALHOSTNAME")"
-    [ -z "\$XAUTHLOCALHOSTNAME" ] && unset XAUTHLOCALHOSTNAME
-fi
-if [ -z "\$WAYLAND_DISPLAY" ]; then
-    export WAYLAND_DISPLAY="\$(host-spawn sh -c "printf "%s" \\\$WAYLAND_DISPLAY")"
-    [ -z "\$WAYLAND_DISPLAY" ] && unset WAYLAND_DISPLAY
-fi
-if [ -z "\$DISPLAY" ]; then
-    export DISPLAY="\$(host-spawn sh -c "printf "%s" \\\$DISPLAY")"
-    [ -z "\$DISPLAY" ] && unset DISPLAY
+# also work in case we use a login session.
+# Jails do not mount the host, so host-spawn is not available there.
+if [ ! -e /run/.distrobox.jail ]; then
+    if [ -z "\$XAUTHORITY" ]; then
+        export XAUTHORITY="\$(host-spawn sh -c "printf "%s" \\\$XAUTHORITY")"
+        # if the variable is still empty, unset it, because empty it could be harmful
+        [ -z "\$XAUTHORITY" ] && unset XAUTHORITY
+    fi
+    if [ -z "\$XAUTHLOCALHOSTNAME" ]; then
+        export XAUTHLOCALHOSTNAME="\$(host-spawn sh -c "printf "%s" \\\$XAUTHLOCALHOSTNAME")"
+        [ -z "\$XAUTHLOCALHOSTNAME" ] && unset XAUTHLOCALHOSTNAME
+    fi
+    if [ -z "\$WAYLAND_DISPLAY" ]; then
+        export WAYLAND_DISPLAY="\$(host-spawn sh -c "printf "%s" \\\$WAYLAND_DISPLAY")"
+        [ -z "\$WAYLAND_DISPLAY" ] && unset WAYLAND_DISPLAY
+    fi
+    if [ -z "\$DISPLAY" ]; then
+        export DISPLAY="\$(host-spawn sh -c "printf "%s" \\\$DISPLAY")"
+        [ -z "\$DISPLAY" ] && unset DISPLAY
+    fi
 fi
 
 # This will ensure a default prompt for a container, this will be remineshent of
 # toolbx prompt: https://github.com/containers/toolbox/blob/main/profile.d/toolbox.sh#L47
 # this will ensure greater compatibility between the two implementations
 if [ -f /run/.toolboxenv ]; then
-    [ "\${BASH_VERSION:-}" != "" ] && export PS1="📦[\u@\$CONTAINER_ID \W]\$ "
-    [ "\${ZSH_VERSION:-}" != "" ] && export PS1="📦[%n@\$CONTAINER_ID]%~%# "
+    # Use a lock to signal that this container is a jail.
+    if [ -e /run/.distrobox.jail ]; then
+        distrobox_prompt_icon="🔒"
+    else
+        distrobox_prompt_icon="📦"
+    fi
+    [ "\${BASH_VERSION:-}" != "" ] && export PS1="\${distrobox_prompt_icon}[\u@\$CONTAINER_ID \W]\$ "
+    [ "\${ZSH_VERSION:-}" != "" ] && export PS1="\${distrobox_prompt_icon}[%n@\$CONTAINER_ID]%~%# "
 fi
 
 # This will ensure we have a first-shell password setup for an user if needed.
@@ -2420,23 +2450,26 @@ if status --is-interactive
 	test -z "\$DBUS_SESSION_BUS_ADDRESS && set -gx DBUS_SESSION_BUS_ADDRESS unix:path=/run/user/(id -ru)/bus
 
 	# Ensure we have these two variables from the host, so that graphical apps
-	# also work in case we use a login session
-	if test -z \$XAUTHORITY
-		set -gx XAUTHORITY (host-spawn sh -c "printf "%s" \\\$XAUTHORITY")
-		# if the variable is still empty, unset it, because empty it could be harmful
-		test -z \$XAUTHORITY ; and set -e XAUTHORITY
-	end
-	if test -z \$XAUTHLOCALHOSTNAME
-		set -gx XAUTHLOCALHOSTNAME (host-spawn sh -c "printf "%s" \\\$XAUTHLOCALHOSTNAME")
-		test -z \$XAUTHLOCALHOSTNAME ; and set -e XAUTHLOCALHOSTNAME
-	end
-	if test -z \$WAYLAND_DISPLAY
-		set -gx WAYLAND_DISPLAY (host-spawn sh -c "printf "%s" \\\$WAYLAND_DISPLAY")
-		test -z \$WAYLAND_DISPLAY ; and set -e WAYLAND_DISPLAY
-	end
-	if test -z \$DISPLAY
-		set -gx DISPLAY (host-spawn sh -c "printf "%s" \\\$DISPLAY")
-		test -z \$DISPLAY ; and set -e DISPLAY
+	# also work in case we use a login session.
+	# Jails do not mount the host, so host-spawn is not available there.
+	if not test -e /run/.distrobox.jail
+		if test -z \$XAUTHORITY
+			set -gx XAUTHORITY (host-spawn sh -c "printf "%s" \\\$XAUTHORITY")
+			# if the variable is still empty, unset it, because empty it could be harmful
+			test -z \$XAUTHORITY ; and set -e XAUTHORITY
+		end
+		if test -z \$XAUTHLOCALHOSTNAME
+			set -gx XAUTHLOCALHOSTNAME (host-spawn sh -c "printf "%s" \\\$XAUTHLOCALHOSTNAME")
+			test -z \$XAUTHLOCALHOSTNAME ; and set -e XAUTHLOCALHOSTNAME
+		end
+		if test -z \$WAYLAND_DISPLAY
+			set -gx WAYLAND_DISPLAY (host-spawn sh -c "printf "%s" \\\$WAYLAND_DISPLAY")
+			test -z \$WAYLAND_DISPLAY ; and set -e WAYLAND_DISPLAY
+		end
+		if test -z \$DISPLAY
+			set -gx DISPLAY (host-spawn sh -c "printf "%s" \\\$DISPLAY")
+			test -z \$DISPLAY ; and set -e DISPLAY
+		end
 	end
 
 	# This will ensure we have a first-shell password setup for an user if needed.
@@ -2451,10 +2484,15 @@ end
 EOF
 	mkdir -p /etc/fish/functions
 	cat << EOF > /etc/fish/functions/fish_prompt.fish
-function fish_prompt
-	set current_dir (basename (pwd))
-	echo "📦[\$USER@\$CONTAINER_ID \$current_dir]> "
-end
+	function fish_prompt
+		set current_dir (basename (pwd))
+		if test -e /run/.distrobox.jail
+			set distrobox_prompt_icon "🔒"
+		else
+			set distrobox_prompt_icon "📦"
+		end
+		printf "%s[%s@%s %s]> " \$distrobox_prompt_icon \$USER \$CONTAINER_ID \$current_dir
+	end
 EOF
 fi
 ###############################################################################
@@ -2775,7 +2813,25 @@ chmod 0400 /etc/gshadow 2> /dev/null || :
 ###############################################################################
 
 ###############################################################################
-if [ -n "${DISTROBOX_HOST_HOME-}" ] && [ -d "/etc/skel" ]; then
+# A jail with no --home has no host directory to mount as HOME, so create it
+# inside the container and give it to the container user. This is what makes
+# the default jail home private: it lives in the container writable layer and
+# disappears with the container.
+if [ "${jail}" -eq 1 ] && [ -z "${DISTROBOX_HOST_HOME-}" ]; then
+	if [ ! -d "${container_user_home}" ]; then
+		printf "distrobox: Creating container-private home...\n"
+		mkdir -p "${container_user_home}"
+	fi
+	# Never chown/chmod the container root if HOME happens to be "/".
+	if [ "${container_user_home}" != "/" ]; then
+		chown "${container_user_uid}":"${container_user_gid}" "${container_user_home}"
+		chmod 0700 "${container_user_home}"
+	fi
+fi
+
+###############################################################################
+if { [ -n "${DISTROBOX_HOST_HOME-}" ] || [ "${jail}" -eq 1 ]; } &&
+	[ -d "/etc/skel" ]; then
 	printf "distrobox: Setting up skel...\n"
 
 	# If we do not have profile files in the home, we should copy the
@@ -2823,17 +2879,20 @@ if [ -n "${init_hook}" ]; then
 fi
 ###############################################################################
 
-HOST_WATCH="
-	/etc/hostname
-	/etc/hosts
-	/etc/localtime
-	/etc/resolv.conf
-"
+HOST_WATCH=""
+if [ "${jail}" -eq 0 ]; then
+	HOST_WATCH="
+		/etc/hostname
+		/etc/hosts
+		/etc/localtime
+		/etc/resolv.conf
+	"
+fi
 id="${CONTAINER_ID:-}"
 if [ -e /run/.containerenv ]; then
 	# shellcheck disable=SC1091,SC2034
 	. /run/.containerenv
-elif [ -e /.dockerenv ]; then
+elif [ -e /.dockerenv ] && [ "${jail}" -eq 0 ]; then
 	id="$(curl -s --unix-socket /run/docker.sock http://docker/containers/"${CONTAINER_ID:-$(hostname | cut -d'.' -f1)}"/json |
 		grep -Eo '"Id":"[a-zA-Z0-9]{64}",' | cut -d '"' -f4)"
 fi
@@ -3006,7 +3065,7 @@ fi
 # undo all the integration we did at the start of the script
 #
 # This will ensure the basic integration for x11/wayland/pipewire/keyring
-if [ -e /usr/lib/systemd/system/user@.service ]; then
+if [ "${jail}" -eq 0 ] && [ -e /usr/lib/systemd/system/user@.service ]; then
 	cat << EOF > /usr/local/bin/user-integration
 #!/bin/sh
 sleep 1

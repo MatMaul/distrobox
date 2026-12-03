@@ -47,6 +47,7 @@ type Item struct {
 	Clone              string
 	Init               bool
 	Nvidia             bool
+	Jail               bool
 	InitHooks          []string
 	PreInitHooks       []string
 	AlwaysPull         bool
@@ -58,7 +59,11 @@ type Item struct {
 	UnshareProcess     bool
 	UnshareDevsys      bool
 	UnshareAll         bool
+	ShareHostDevSys    bool
+	ShareHostIPC       bool
+	ShareHostPID       bool
 	Volumes            []string
+	Devices            []string
 	ExportedApps       []string
 	ExportedBins       []string
 	ExportedBinsPath   string
@@ -186,6 +191,8 @@ func sectionToItem(section *ini.Section, env *userenv.UserEnvironment) Item { //
 			item.Init = parseBool(last)
 		case "nvidia":
 			item.Nvidia = parseBool(last)
+		case "jail":
+			item.Jail = parseBool(last)
 		case "entry":
 			item.Entry = parseBool(last)
 		case "pull":
@@ -206,6 +213,12 @@ func sectionToItem(section *ini.Section, env *userenv.UserEnvironment) Item { //
 			item.UnshareDevsys = parseBool(last)
 		case "unshare_all":
 			item.UnshareAll = parseBool(last)
+		case "share_host_dev_sys":
+			item.ShareHostDevSys = parseBool(last)
+		case "share_host_ipc":
+			item.ShareHostIPC = parseBool(last)
+		case "share_host_pid":
+			item.ShareHostPID = parseBool(last)
 
 		case "additional_flags":
 			for _, v := range vals {
@@ -234,6 +247,10 @@ func sectionToItem(section *ini.Section, env *userenv.UserEnvironment) Item { //
 			// `volume="/a:/b /c:/d"` yields separate mounts, matching the shell.
 			for _, v := range vals {
 				item.Volumes = append(item.Volumes, strings.Fields(v)...)
+			}
+		case "device", "devices":
+			for _, v := range vals {
+				item.Devices = append(item.Devices, strings.Fields(v)...)
 			}
 		}
 	}
