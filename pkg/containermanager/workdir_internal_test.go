@@ -60,3 +60,28 @@ func TestJailWorkDirNoWorkDir(t *testing.T) {
 	assert.Equal(t, "/home/user",
 		jailWorkDir("/home/user/project", "/home/user", true, nil))
 }
+
+func TestMapWorkDirToJail(t *testing.T) {
+	mounts := []MountInfo{
+		{Source: "/projects/app", Destination: "/work"},
+		{Source: "/projects", Destination: "/projects"},
+	}
+
+	mapped, ok := MapWorkDirToJail("/projects/app/sub", mounts)
+	assert.True(t, ok)
+	assert.Equal(t, "/work/sub", mapped)
+
+	mapped, ok = MapWorkDirToJail("/projects/app", mounts)
+	assert.True(t, ok)
+	assert.Equal(t, "/work", mapped)
+
+	_, ok = MapWorkDirToJail("/etc", mounts)
+	assert.False(t, ok)
+
+	_, ok = MapWorkDirToJail("", mounts)
+	assert.False(t, ok)
+
+	// Root mounts are never treated as covering a directory.
+	_, ok = MapWorkDirToJail("/etc", []MountInfo{{Source: "/", Destination: "/work"}})
+	assert.False(t, ok)
+}

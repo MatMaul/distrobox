@@ -539,6 +539,22 @@ func jailWorkDir(hostWorkDir, containerHome string, noWorkDir bool, mounts []Mou
 		return containerHome
 	}
 
+	if mapped, ok := MapWorkDirToJail(hostWorkDir, mounts); ok {
+		return mapped
+	}
+
+	return containerHome
+}
+
+// MapWorkDirToJail maps hostWorkDir into the jail through its bind mounts,
+// returning the container path and whether hostWorkDir is covered by a mount.
+// Unlike GetWorkDirForContainer it reports a miss instead of falling back to
+// the container home, so callers can require the path to be exposed.
+func MapWorkDirToJail(hostWorkDir string, mounts []MountInfo) (string, bool) {
+	if hostWorkDir == "" {
+		return "", false
+	}
+
 	candidates := []string{filepath.Clean(hostWorkDir)}
 	if resolved, err := filepath.EvalSymlinks(hostWorkDir); err == nil && resolved != candidates[0] {
 		candidates = append(candidates, resolved)
@@ -557,10 +573,10 @@ func jailWorkDir(hostWorkDir, containerHome string, noWorkDir bool, mounts []Mou
 	}
 
 	if mapped != "" {
-		return mapped
+		return mapped, true
 	}
 
-	return containerHome
+	return "", false
 }
 
 // mapWorkDirCandidate returns the container path for a host candidate covered
