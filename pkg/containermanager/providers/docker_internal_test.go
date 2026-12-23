@@ -78,6 +78,9 @@ func TestDocker_makeCreateCommand(t *testing.T) {
 		false,                         // unshareIPC
 		false,                         // unshareNetNS
 		false,                         // unshareProcess
+		false,                         // jail
+		nil,                           // devices
+		nil,                           // publish
 		userEnv,                       // userEnv
 		"/path/to/distrobox-init",     // distroboxInitPath
 		"/path/to/distrobox-export",   // distroboxExportPath
@@ -157,6 +160,72 @@ func TestDocker_makeCreateCommand(t *testing.T) {
 	got := oneline(strings.Join(cmd, " "))
 
 	assert.Equal(t, expected, got)
+}
+
+func TestDocker_makeCreateCommandJail(t *testing.T) {
+	docker := NewDocker(false, "sudo", false)
+	userEnv := &userenv.UserEnvironment{User: "user", UserID: "1000", GroupID: "1000", Home: "/home/user", Shell: "/bin/sh"}
+
+	cmd := docker.makeCreateCommand(
+		"jail", "alpine",
+		[]string{}, "jail-host", []string{}, []string{"/work:/work"},
+		"", "",
+		false, false, "", "",
+		false, true, false, true, true, true,
+		true,                 // jail
+		[]string{"/dev/kvm"}, // devices
+		[]string{"8080:80"},  // publish
+		userEnv,
+		"/path/to/distrobox-init", "/path/to/distrobox-export", "/path/to/distrobox-hostexec",
+	)
+	cmdStr := strings.Join(cmd, " ")
+
+	for _, flag := range []string{
+		"--cap-add ALL",
+		"--security-opt seccomp=unconfined",
+		"--label distrobox.jail=1",
+		"--label distrobox.jail.devices=/dev/kvm",
+		"--volume /dev/null:/run/.distrobox.jail:ro",
+		"--device /dev/kvm",
+		"--publish 8080:80",
+		"--volume /work:/work",
+	} {
+		assert.Contains(t, cmdStr, flag)
+	}
+
+	for _, flag := range []string{
+		"--privileged",
+		"--network host",
+		"--volume /home/user:/home/user",
+		"--volume /:/run/host",
+		"--volume /dev:/dev",
+		"--volume /sys:/sys",
+		"--volume /tmp:/tmp",
+	} {
+		assert.NotContains(t, cmdStr, flag)
+	}
+}
+
+func TestDocker_makeCreateCommandJailShareHostNetnsIgnoresPublish(t *testing.T) {
+	docker := NewDocker(false, "sudo", false)
+	userEnv := &userenv.UserEnvironment{User: "user", UserID: "1000", GroupID: "1000", Home: "/home/user", Shell: "/bin/sh"}
+
+	cmd := docker.makeCreateCommand(
+		"jail", "alpine",
+		[]string{}, "jail-host", []string{}, []string{"/work:/work"},
+		"", "",
+		false, false, "", "",
+		false, true, false, true, false, true,
+		true,                 // jail
+		[]string{"/dev/kvm"}, // devices
+		[]string{"8080:80"},  // publish
+		userEnv,
+		"/path/to/distrobox-init", "/path/to/distrobox-export", "/path/to/distrobox-hostexec",
+	)
+	cmdStr := strings.Join(cmd, " ")
+
+	assert.Contains(t, cmdStr, "--network host")
+	assert.NotContains(t, cmdStr, "--publish")
 }
 
 func TestBuildContainerPath(t *testing.T) {

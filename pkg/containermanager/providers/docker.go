@@ -198,6 +198,9 @@ func (d *Docker) Create(
 		opts.UnshareIPC,
 		opts.UnshareNetNS,
 		opts.UnshareProcess,
+		opts.Jail,
+		opts.Devices,
+		opts.Publish,
 		userEnv,
 		filepath.Join(scriptsDir, "distrobox-init"),
 		filepath.Join(scriptsDir, "distrobox-export"),
@@ -233,6 +236,9 @@ func (d *Docker) makeCreateCommand(
 	unshareIPC bool,
 	unshareNetNS bool,
 	unshareProcess bool,
+	jail bool,
+	devices []string,
+	publish []string,
 	userEnv *userenv.UserEnvironment,
 	distroboxInitPath string,
 	distroboxExportPath string,
@@ -253,7 +259,15 @@ func (d *Docker) makeCreateCommand(
 	}
 	options = append(options, "--hostname", containerHostname)
 	options = append(options, "--name", containerName)
-	options = append(options, "--privileged")
+	if jail {
+		// No --privileged: that would expose every host device and defeat
+		// --device. All capabilities plus an unconfined seccomp profile are
+		// enough for distrobox-init, while devices remain opt-in.
+		options = append(options, "--cap-add", "ALL")
+		options = append(options, "--security-opt", "seccomp=unconfined")
+	} else {
+		options = append(options, "--privileged")
+	}
 	options = append(options, "--security-opt", "label=disable")
 	options = append(options, "--security-opt", "apparmor=unconfined")
 	options = append(options, "--pids-limit=-1")
@@ -265,6 +279,16 @@ func (d *Docker) makeCreateCommand(
 
 	if !unshareNetNS {
 		options = append(options, "--network", "host")
+	}
+
+	// Port mappings are passed through untouched: they are only meaningful
+	// with a private network namespace, which a jail has by default. With the
+	// host network there is nothing to publish, and the manager rejects
+	// --network host combined with --publish.
+	if unshareNetNS {
+		for _, port := range publish {
+			options = append(options, "--publish", port)
+		}
 	}
 
 	if !unshareProcess {
@@ -293,6 +317,9 @@ func (d *Docker) makeCreateCommand(
 		"--label",
 		fmt.Sprintf("%s=%d", containermanager.VersionLabelKey, containermanager.SchemaVersion),
 	)
+	if jail {
+		options = append(options, "--label", fmt.Sprintf("%s=1", containermanager.JailLabelKey))
+	}
 	options = append(options, "--env", fmt.Sprintf("SHELL=%s", shellFilepath))
 	options = append(options, "--env", fmt.Sprintf("HOME=%s", containerUserHome))
 	options = append(options, "--env", fmt.Sprintf("container=%s", containerManager))
@@ -302,15 +329,19 @@ func (d *Docker) makeCreateCommand(
 		"TERMINFO_DIRS=/usr/share/terminfo:/run/host/usr/share/terminfo",
 	)
 	options = append(options, "--env", fmt.Sprintf("CONTAINER_ID=%s", containerName))
-	options = append(options, "--volume", "/tmp:/tmp"+containermanager.BindPropagation())
+	if !jail {
+		options = append(options, "--volume", "/tmp:/tmp"+containermanager.BindPropagation())
+	}
 	options = append(options, "--volume", fmt.Sprintf("%s:%s", distroboxExportPath, "/usr/bin/distrobox-export:ro"))
 	options = append(
 		options,
 		"--volume",
 		fmt.Sprintf("%s:%s", distroboxHostexecPath, "/usr/bin/distrobox-host-exec:ro"),
 	)
-	options = append(options, "--volume", fmt.Sprintf("%s:%s%s", containerUserHome, containerUserHome, containermanager.BindPropagation()))
-	options = append(options, "--volume", "/:/run/host/"+containermanager.BindPropagation())
+	if !jail {
+		options = append(options, "--volume", fmt.Sprintf("%s:%s%s", containerUserHome, containerUserHome, containermanager.BindPropagation()))
+		options = append(options, "--volume", "/:/run/host/"+containermanager.BindPropagation())
+	}
 
 	if !unshareDevsys {
 		options = append(options, "--volume", "/dev:/dev"+containermanager.BindPropagation())
@@ -403,10 +434,12 @@ func (d *Docker) makeCreateCommand(
 		"/etc/rhsm/:/run/secrets/rhsm:ro",
 		"/etc/yum.repos.d/redhat.repo:/run/secrets/redhat.repo:ro",
 	}
-	for _, rhelFile := range rhelSubscriptionFiles {
-		parts := strings.Split(rhelFile, ":")
-		if containermanager.PathExists(parts[0]) {
-			options = append(options, "--volume", rhelFile)
+	if !jail {
+		for _, rhelFile := range rhelSubscriptionFiles {
+			parts := strings.Split(rhelFile, ":")
+			if containermanager.PathExists(parts[0]) {
+				options = append(options, "--volume", rhelFile)
+			}
 		}
 	}
 
@@ -427,7 +460,7 @@ func (d *Docker) makeCreateCommand(
 	// Mount also the /var/home dir on ostree based systems
 	// do this only if $HOME was not already set to /var/home/username
 	homePath := fmt.Sprintf("/var/home/%s", containerUserName)
-	if containerUserHome != homePath && containermanager.PathExists(homePath) {
+	if !jail && containerUserHome != homePath && containermanager.PathExists(homePath) {
 		options = append(options, "--volume", fmt.Sprintf("%s:%s%s", homePath, homePath, containermanager.BindPropagation()))
 	}
 
@@ -435,8 +468,23 @@ func (d *Docker) makeCreateCommand(
 	// This is skipped in case of initful containers, so that a dedicated
 	// systemd user session can be used.
 	xdgRuntimeDir := fmt.Sprintf("/run/user/%s", containerUserUID)
-	if containermanager.PathExists(xdgRuntimeDir) && !init {
+	if !jail && containermanager.PathExists(xdgRuntimeDir) && !init {
 		options = append(options, "--volume", fmt.Sprintf("%s:%s%s", xdgRuntimeDir, xdgRuntimeDir, containermanager.BindPropagation()))
+	}
+
+	// Keep clock and locale transparent without exposing the host root. Both
+	// are placed under /run/host so distrobox-init mounts them like a regular
+	// container (and keeps /etc/localtime in its package-manager exclude list).
+	if jail {
+		if containermanager.PathExists("/etc/localtime") {
+			options = append(options, "--volume", "/etc/localtime:/run/host/etc/localtime:ro")
+		}
+		for _, localeFile := range []string{"/etc/locale.conf", "/etc/default/locale"} {
+			if containermanager.PathExists(localeFile) {
+				options = append(options, "--volume", fmt.Sprintf("%s:/run/host%s:ro", localeFile, localeFile))
+				break
+			}
+		}
 	}
 
 	// These are dynamic configs needed by the container to function properly
@@ -477,6 +525,17 @@ func (d *Docker) makeCreateCommand(
 	// macOS where the container always has root over the VM filesystem.
 	if !d.root {
 		options = append(options, "--volume", "/dev/null:/run/.distrobox.rootless:ro")
+	}
+
+	if jail {
+		options = append(options, "--volume", "/dev/null:/run/.distrobox.jail:ro")
+		for _, device := range devices {
+			options = append(options, "--device", device)
+		}
+		// Record the request like podman does. The command layer refuses
+		// --device on Docker, so this only carries devices passed through
+		// --additional-flags, but the metadata stays uniform across managers.
+		options = append(options, jailDeviceRequestOptions(devices, containerAdditionalFlags)...)
 	}
 
 	// Docker has no run.oci.keep_original_groups equivalent, and the device
