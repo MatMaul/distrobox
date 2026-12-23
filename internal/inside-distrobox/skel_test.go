@@ -42,7 +42,7 @@ func TestInitSkelOwnsIntermediateDirectories(t *testing.T) {
 	require.NoError(t, err)
 
 	// Extract the skel block: from its "if" line up to the first top-level "fi".
-	const startMarker = `if [ -n "${DISTROBOX_HOST_HOME-}" ] && [ -d "/etc/skel" ]; then`
+	const startMarker = "if { [ -n \"${DISTROBOX_HOST_HOME-}\" ] || [ \"${jail}\" -eq 1 ]; } &&\n\t[ -d \"/etc/skel\" ]; then"
 	start := strings.Index(string(initScript), startMarker)
 	require.NotEqual(t, -1, start, "skel block not found in distrobox-init")
 	endRel := strings.Index(string(initScript)[start:], "\nfi\n")
@@ -65,7 +65,8 @@ func TestInitSkelOwnsIntermediateDirectories(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(fakeBin, "chown"), []byte(fakeChown), 0755))
 
 	block = strings.ReplaceAll(block, "/etc/skel", skelDir)
-	script := "container_user_home=\"" + home + "\"\n" +
+	script := "jail=0\n" +
+		"container_user_home=\"" + home + "\"\n" +
 		"container_user_uid=1000\n" +
 		"container_user_gid=1000\n" +
 		block
