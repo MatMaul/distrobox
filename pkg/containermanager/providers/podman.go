@@ -605,6 +605,9 @@ func (p *Podman) run(ctx context.Context, args []string, opts runOptions) (strin
 	cmd := exec.CommandContext(cmdCtx, command, args...)
 
 	if opts.Interactive {
+		// Pass the host's *os.File descriptors directly so exec inherits the
+		// fds without Go-side copies or buffering. This matters for stdio
+		// protocols such as ACP.
 		cmd.Stdout = os.Stdout
 		cmd.Stdin = os.Stdin
 		cmd.Stderr = os.Stderr
@@ -644,12 +647,13 @@ func (p *Podman) Enter(
 ) error {
 	userEnv := userenv.LoadUserEnvironment(ctx)
 	user := userEnv.User
+	noTTY := options.NoTTY || options.Stream
 
 	command, config, err := p.generateEnterCommand(
 		ctx,
 		options.ContainerName,
 		options.AdditionalFlags,
-		options.NoTTY,
+		noTTY,
 		options.NoWorkDir,
 		options.CleanPath,
 		options.Verbose,
@@ -659,7 +663,7 @@ func (p *Podman) Enter(
 		return fmt.Errorf("err: %w", err)
 	}
 
-	commandArgs := containermanager.BuildCommandArgs(options.CustomCommand, user, options.NoTTY, config.UnshareGroups)
+	commandArgs := containermanager.BuildCommandArgs(options.CustomCommand, user, noTTY, config.UnshareGroups)
 
 	// A jail cannot start while its spec references a device that is gone, or
 	// keep missing one that came back, and the spec cannot be changed in place:
@@ -684,16 +688,23 @@ func (p *Podman) Enter(
 	if err != nil || inspectResult.ContainerStatus != containermanager.RunningStatus {
 		logTimestamp := containermanager.TimestampNow()
 
-		if err := p.startContainer(ctx, options.ContainerName, progress); err != nil {
+		if err := p.startContainer(ctx, options.ContainerName, progress, options.Stream); err != nil {
 			return err
 		}
 
 		// Monitor logs for setup completion
-		if err := p.waitForSetup(ctx, options.ContainerName, logTimestamp, progress, printer); err != nil {
+		if err := p.waitForSetup(ctx, options.ContainerName, logTimestamp, progress, printer, options.Stream); err != nil {
 			return err
 		}
 
 		progress.Finalize("Container Setup Complete!")
+	}
+
+	if options.Stream {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return replaceWithEngine(p.root, p.sudoCommand, string(p.command), append(command, commandArgs...))
 	}
 
 	if _, err := p.run(ctx, append(command, commandArgs...), runOptions{Interactive: true}); err != nil {
@@ -1116,9 +1127,20 @@ func (p *Podman) generateEnterCommand(
 	return cmd, containerConfig, nil
 }
 
-func (p *Podman) startContainer(ctx context.Context, containerName string, progress *ui.Progress) error {
-	// Start the container
-	_, err := p.run(ctx, []string{"start", containerName}, runOptions{Interactive: true})
+func (p *Podman) startContainer(
+	ctx context.Context,
+	containerName string,
+	progress *ui.Progress,
+	stream bool,
+) error {
+	// In stream mode keep the container's stdin/stdout out of the protocol:
+	// capture the start output, route it to stderr, and let context
+	// cancellation end it.
+	runOpts := runOptions{Interactive: true}
+	if stream {
+		runOpts = runOptions{TailLogs: true}
+	}
+	_, err := p.run(ctx, []string{"start", containerName}, runOpts)
 	if err != nil {
 		return fmt.Errorf("failed to start container: %w", err)
 	}
@@ -1157,6 +1179,7 @@ func (p *Podman) waitForSetup(
 	since string,
 	progress *ui.Progress,
 	printer *ui.Printer,
+	stream bool,
 ) error {
 	for {
 		if err := ctx.Err(); err != nil {
@@ -1212,6 +1235,13 @@ func (p *Podman) waitForSetup(
 
 			case strings.HasPrefix(line, "container_setup_done"):
 				return nil
+
+			default:
+				// Normal enter only shows setup progress; stream mode (acp-jail)
+				// surfaces raw container startup output on stderr.
+				if stream && line != "" {
+					printer.Print("%s\n", line)
+				}
 			}
 		}
 

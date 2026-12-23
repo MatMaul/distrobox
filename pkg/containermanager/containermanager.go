@@ -206,6 +206,10 @@ type EnterOptions struct {
 	NoWorkDir       bool
 	CleanPath       bool
 	Verbose         bool
+	// Stream keeps stdio clean for a protocol running over stdio (such as
+	// ACP): no TTY is allocated, stdio is attached to the command, and
+	// container startup output is written to stderr rather than stdout.
+	Stream bool
 }
 
 type RmOptions struct {

@@ -633,6 +633,99 @@ func TestDockerEnterPropagatesStartError(t *testing.T) {
 	assert.ErrorContains(t, err, "failed to start container")
 }
 
+func TestDockerEnterStreamRequestsNoTTY(t *testing.T) {
+	installFakeDockerRuntime(t)
+	t.Setenv("FAKE_INSPECT_STDOUT", dockerFakeInspectJSON("running"))
+	capture := stubExecve(t)
+
+	err := NewDocker(false, "sudo", false).Enter(
+		t.Context(),
+		containermanager.EnterOptions{
+			ContainerName: "box",
+			NoWorkDir:     true,
+			Stream:        true,
+			CustomCommand: []string{"vibe-acp"},
+		},
+		ui.NewDevNullProgress(),
+		ui.NewPrinter(io.Discard, false),
+	)
+	require.NoError(t, err)
+
+	require.NotEmpty(t, capture.argv)
+	assert.Equal(t, "docker", filepath.Base(capture.path))
+	assert.Equal(t, "docker", capture.argv[0])
+	args := strings.Join(capture.argv, " ")
+	assert.Contains(t, args, "--interactive")
+	assert.NotContains(t, args, "--tty")
+	assert.Contains(t, args, "vibe-acp")
+}
+
+func TestDockerStartContainerStreamWritesOutputToStderr(t *testing.T) {
+	installFakeDockerRuntime(t)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("FAKE_INSPECT_STDOUT", dockerFakeInspectJSON("running"))
+	t.Setenv("FAKE_START_STDOUT", "start stdout")
+	t.Setenv("FAKE_START_STDERR", "start stderr")
+
+	origStderr := os.Stderr
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	os.Stderr = w //nolint:reassign // capture stderr in test
+
+	startErr := NewDocker(false, "sudo", false).startContainer(
+		t.Context(),
+		"box",
+		ui.NewDevNullProgress(),
+		true,
+	)
+
+	w.Close()
+	os.Stderr = origStderr //nolint:reassign // restore original stderr
+
+	var captured bytes.Buffer
+	_, err = captured.ReadFrom(r)
+	require.NoError(t, err)
+	require.NoError(t, startErr)
+	assert.Contains(t, captured.String(), "start stdout")
+	assert.Contains(t, captured.String(), "start stderr")
+}
+
+func TestDockerWaitForSetupUnknownLogLines(t *testing.T) {
+	installFakeDockerRuntime(t)
+	t.Setenv("FAKE_INSPECT_STDOUT", dockerFakeInspectJSON("running"))
+	t.Setenv("FAKE_LOGS_STDOUT", "entrypoint diagnostic\ncontainer_setup_done\n")
+
+	t.Run("hidden for a normal enter", func(t *testing.T) {
+		var output bytes.Buffer
+		err := NewDocker(false, "sudo", false).waitForSetup(
+			t.Context(),
+			"box",
+			containermanager.TimestampNow(),
+			ui.NewDevNullProgress(),
+			ui.NewPrinter(&output, false),
+			false,
+		)
+
+		require.NoError(t, err)
+		assert.NotContains(t, output.String(), "entrypoint diagnostic")
+	})
+
+	t.Run("surfaced in stream mode", func(t *testing.T) {
+		var output bytes.Buffer
+		err := NewDocker(false, "sudo", false).waitForSetup(
+			t.Context(),
+			"box",
+			containermanager.TimestampNow(),
+			ui.NewDevNullProgress(),
+			ui.NewPrinter(&output, false),
+			true,
+		)
+
+		require.NoError(t, err)
+		assert.Contains(t, output.String(), "entrypoint diagnostic")
+	})
+}
+
 func TestDockerEnterPropagatesExecError(t *testing.T) {
 	installFakeDockerRuntime(t)
 	t.Setenv("FAKE_INSPECT_STDOUT", dockerFakeInspectJSON("running"))
@@ -784,6 +877,9 @@ case "$cmd" in
     exit "${FAKE_INSPECT_EXIT:-0}"
     ;;
   start)
+    if [ -n "$FAKE_START_STDOUT" ]; then
+      printf "%s" "$FAKE_START_STDOUT"
+    fi
     if [ -n "$FAKE_START_STDERR" ]; then
       printf "%s" "$FAKE_START_STDERR" >&2
     fi
@@ -796,6 +892,9 @@ case "$cmd" in
     exit "${FAKE_LOGS_EXIT:-0}"
     ;;
   exec)
+    if [ -n "$FAKE_EXEC_ARGS" ]; then
+      printf '%s\n' "$@" > "$FAKE_EXEC_ARGS"
+    fi
     if [ -n "$FAKE_EXEC_STDERR" ]; then
       printf "%s" "$FAKE_EXEC_STDERR" >&2
     fi
