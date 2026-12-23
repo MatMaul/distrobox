@@ -211,7 +211,9 @@ rm -rf "${chome%/*}"
 # Docker on CI) instead of turning the refusal into a test failure.
 if jail_capable; then
 	jbox="dbx-cmd-jail"
-	jvol="$(mktemp -d)"
+	jparent="$(mktemp -d)"
+	jvol="${jparent}/${jbox}"
+	mkdir -p "${jvol}"
 	: > "${jvol}/jailfile"
 	leak="${HOME}/.dbx-jail-leak-$$"
 	: > "${leak}"
@@ -228,6 +230,19 @@ if jail_capable; then
 		else
 			fail "jail creates a HOME inside the container" "HOME='${home}' is not a directory"
 		fi
+		# acp-jail: selects the jail from the current folder name or --name,
+		# and requires the current folder to be exposed by a mount.
+		acpout="$(cd "${jvol}" && dbx acp-jail -- sh -c 'pwd' < /dev/null 2> /dev/null | tr -d '\r\000\n')"
+		eq "acp-jail matches the current folder name" "${acpout}" "/mnt/vol"
+		mkdir -p "${jvol}/project"
+		acpout="$(cd "${jvol}/project" && dbx acp-jail --name "${jbox}" -- sh -c 'pwd' < /dev/null 2> /dev/null | tr -d '\r\000\n')"
+		eq "acp-jail --name maps the current folder into the jail" "${acpout}" "/mnt/vol/project"
+		if (cd "${jvol}/project" && dbx acp-jail -- true < /dev/null > /dev/null 2>&1); then
+			fail "acp-jail requires a matching jail for the folder" "project is not a container name"
+		else
+			pass "acp-jail requires a matching jail for the folder"
+		fi
+
 		# Network: a jail gets its own namespace, and --publish is forwarded to
 		# the container manager untouched.
 		jaildry="$(dbx create-jail --dry-run --image "${IMAGE}" --name "${jbox}-dry" \
@@ -268,7 +283,7 @@ if jail_capable; then
 	fi
 	rm -f "${leak}"
 	dbx rm --force "${jbox}" < /dev/null > /dev/null 2>&1 || true
-	rm -rf "${jvol}"
+	rm -rf "${jparent}"
 else
 	printf '  \033[1;33mSKIP\033[0m create-jail (container manager is rootful)\n'
 fi
