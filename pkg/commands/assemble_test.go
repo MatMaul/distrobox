@@ -61,6 +61,54 @@ func TestAssembleCommand_CreateSkipsExistingBox(t *testing.T) {
 	assert.Empty(t, mock.Spy.Remove, "skipping an existing box must not trigger cleanup")
 }
 
+func TestAssembleCommand_JailIsolatesNetworkNamespace(t *testing.T) {
+	tests := []struct {
+		name         string
+		shareHost    bool
+		unshareNetNS bool
+	}{
+		{name: "default", unshareNetNS: true},
+		{name: "share_host_netns", shareHost: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mock := &testutil.MockContainerManager{}
+			cmd := newTestAssembleCommand(mock)
+
+			err := cmd.Execute(context.Background(), commands.AssembleOptions{
+				Items: []manifest.Item{{
+					Name:           "jail",
+					Image:          "alpine:3.21",
+					Jail:           true,
+					ShareHostNetns: tt.shareHost,
+				}},
+			})
+			require.NoError(t, err)
+			require.Len(t, mock.Spy.Create, 1)
+
+			opts := mock.Spy.Create[0][0].(containermanager.CreateOptions)
+			assert.Equal(t, tt.unshareNetNS, opts.UnshareNetNS)
+		})
+	}
+}
+
+func TestAssembleCommand_RejectsShareHostFlagsWithoutJail(t *testing.T) {
+	mock := &testutil.MockContainerManager{}
+	cmd := newTestAssembleCommand(mock)
+
+	err := cmd.Execute(context.Background(), commands.AssembleOptions{
+		Items: []manifest.Item{{
+			Name:         "box",
+			Image:        "alpine:3.21",
+			ShareHostPID: true,
+		}},
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "require jail=true")
+	assert.Empty(t, mock.Spy.Create, "no container must be created when share_host_* is set without jail")
+}
+
 func TestAssembleCommand_SetupBox_StartNowTrue(t *testing.T) {
 	mock := &testutil.MockContainerManager{}
 	cmd := newTestAssembleCommand(mock)
