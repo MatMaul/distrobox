@@ -35,6 +35,13 @@ import (
 	"github.com/89luca89/distrobox/pkg/ui"
 )
 
+// TestDockerDoesNotSupportDeviceSharing pins the capability create-jail relies
+// on: Docker has no device passthrough for jails, so --device must be refused
+// before the daemon sees it.
+func TestDockerDoesNotSupportDeviceSharing(t *testing.T) {
+	assert.False(t, NewDocker(false, "sudo", false).SupportsDeviceSharing())
+}
+
 func TestDocker_makeCreateCommand(t *testing.T) {
 	docker := NewDocker(false, "sudo", false)
 
@@ -598,6 +605,7 @@ func TestDockerInspectContainer(t *testing.T) {
 				NetworkMode:     "host",
 				IpcMode:         "host",
 				PidMode:         "host",
+				Devices:         []string{"/dev/kvm"},
 				// Docker exposes the entrypoint args as Config.Cmd, so the
 				// top-level Args field must be ignored.
 				Cmd: []string{"/usr/bin/entrypoint", "my-box", "init", "--nvidia"},
@@ -612,8 +620,8 @@ func TestDockerInspectContainer(t *testing.T) {
 					"distrobox.version":        "2.0.0",
 				},
 				Mounts: []containermanager.MountInfo{
-					{Source: "/home/user/.local/share/distrobox/v2/distrobox-init", Destination: "/usr/bin/entrypoint", Options: "ro,z"},
-					{Source: "/home/user", Destination: "/home/user", Options: "rw"},
+					{Source: "/home/user/.local/share/distrobox/v2/distrobox-init", Destination: "/usr/bin/entrypoint", Options: "ro,z", Type: "bind"},
+					{Source: "/home/user", Destination: "/home/user", Options: "rw", Type: "bind"},
 				},
 			},
 		},
@@ -634,8 +642,26 @@ func TestDockerInspectContainer(t *testing.T) {
 				Env:             []string{"HOME=/root", "PATH=/usr/sbin:/usr/bin"},
 				Labels:          map[string]string{"distrobox": "1"},
 				Mounts: []containermanager.MountInfo{
-					{Source: "/root", Destination: "/root", Options: "rbind,rw"},
+					{Source: "/root", Destination: "/root", Options: "rbind,rw", Type: "bind"},
 				},
+			},
+		},
+		{
+			// Rootless Podman records --device in Config.CreateCommand and turns
+			// the devices into bind mounts, leaving HostConfig.Devices empty.
+			name:    "rootless podman devices from create command",
+			inspect: `[{"Id":"rootless","State":{"Status":"running"},"Config":{"Image":"alpine","Labels":{"distrobox.jail":"1"},"Env":["HOME=/root"],"CreateCommand":["podman","create","--device","/dev/ttyUSB0","alpine"]},"HostConfig":{"Devices":[],"NetworkMode":"host"}}]`,
+			want: containermanager.InspectResult{
+				ContainerID:     "rootless",
+				ContainerStatus: "running",
+				ContainerImage:  "alpine",
+				ContainerHome:   "/root",
+				NetworkMode:     "host",
+				Env:             []string{"HOME=/root"},
+				Labels:          map[string]string{"distrobox.jail": "1"},
+				Mounts:          []containermanager.MountInfo{},
+				Devices:         []string{"/dev/ttyUSB0"},
+				Jail:            true,
 			},
 		},
 		{
@@ -738,7 +764,10 @@ func dockerFakeInspectFullJSON() string {
   "HostConfig": {
     "NetworkMode": "host",
     "IpcMode": "host",
-    "PidMode": "host"
+    "PidMode": "host",
+    "Devices": [
+      {"PathOnHost": "/dev/kvm", "PathInContainer": "/dev/kvm", "CgroupPermissions": "rwm"}
+    ]
   },
   "Mounts": [
     {

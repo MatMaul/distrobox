@@ -29,6 +29,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -65,6 +66,38 @@ func (d *Docker) Name() string {
 	return "docker"
 }
 
+// IsRootless checks the daemon's security options. A plain Docker daemon runs
+// containers as host root even when the CLI is invoked by a normal user, so a
+// jail on it would not be isolated. Rootless Docker and userns-remapped Docker
+// report name=rootless / name=userns respectively.
+func (d *Docker) IsRootless(ctx context.Context) (bool, error) {
+	out, err := d.run(ctx, []string{"info", "--format", "{{json .SecurityOptions}}"}, runOptions{})
+	if err != nil {
+		return false, fmt.Errorf("failed to query docker security options: %w", err)
+	}
+
+	var options []string
+	if err := json.Unmarshal([]byte(out), &options); err != nil {
+		return false, fmt.Errorf("failed to parse docker security options: %w", err)
+	}
+
+	for _, option := range options {
+		if option == "name=rootless" || option == "name=userns" {
+			return true, nil
+		}
+	}
+
+	return false, nil
+}
+
+// SupportsDeviceSharing reports that Docker cannot expose host devices to a
+// jail: rootless Docker has no device passthrough at all, and a userns-remapped
+// daemon only accepts single device nodes while every jail alias (dri, snd,
+// input, usb, vfio) stands for a directory.
+func (d *Docker) SupportsDeviceSharing() bool {
+	return false
+}
+
 // dockerContainer represents the JSON output from `docker ps --format '{{json .}}'`.
 type dockerContainer struct {
 	ID     string `json:"ID"`
@@ -90,6 +123,9 @@ type inspectOutput struct {
 		Labels map[string]string `json:"Labels"`
 		Env    []string          `json:"Env"`
 		Cmd    []string          `json:"Cmd"`
+		// CreateCommand is podman-specific: the container manager's record of
+		// the command that created the container. Docker does not emit it.
+		CreateCommand []string `json:"CreateCommand"`
 	} `json:"Config"`
 	ImageName string   `json:"ImageName"`
 	Args      []string `json:"Args"`
@@ -104,6 +140,14 @@ type inspectOutput struct {
 		NetworkMode string `json:"NetworkMode"`
 		IpcMode     string `json:"IpcMode"`
 		PidMode     string `json:"PidMode"`
+		Devices     []struct {
+			PathOnHost      string `json:"PathOnHost"`
+			PathInContainer string `json:"PathInContainer"`
+		} `json:"Devices"`
+		PortBindings map[string][]struct {
+			HostIP   string `json:"HostIp"`
+			HostPort string `json:"HostPort"`
+		} `json:"PortBindings"`
 	} `json:"HostConfig"`
 }
 
@@ -714,6 +758,115 @@ func parseLabels(labels string) map[string]string {
 	return result
 }
 
+// devicesFromCreateCommand recovers --device entries from the container's
+// creation command. Rootless Podman represents devices as bind mounts instead
+// of OCI device nodes, so inspect's HostConfig.Devices is empty for non-privileged
+// containers even though devices were requested. The creation command still
+// records the original --device flags.
+// publishFromCreateCommand recovers --publish/-p entries from the container's
+// creation command. Both "--publish SPEC" and "--publish=SPEC" (and the short
+// forms) are handled.
+func publishFromCreateCommand(command []string) []string {
+	var publish []string
+	for i := 0; i < len(command); i++ {
+		arg := command[i]
+		if arg == "--" {
+			break
+		}
+		switch {
+		case arg == "--publish" || arg == "-p":
+			if i+1 < len(command) {
+				publish = append(publish, command[i+1])
+				i++
+			}
+		case strings.HasPrefix(arg, "--publish="):
+			publish = append(publish, strings.TrimPrefix(arg, "--publish="))
+		case strings.HasPrefix(arg, "-p="):
+			publish = append(publish, strings.TrimPrefix(arg, "-p="))
+		case strings.HasPrefix(arg, "-p") && !strings.HasPrefix(arg, "--") && len(arg) > 2:
+			publish = append(publish, arg[2:])
+		}
+	}
+
+	return dedupeStrings(publish)
+}
+
+// publishFromPortBindings reconstructs --publish specs from inspect's
+// HostConfig.PortBindings map, used when the engine does not record the create
+// command (Docker).
+func publishFromPortBindings(bindings map[string][]struct {
+	HostIP   string `json:"HostIp"`
+	HostPort string `json:"HostPort"`
+}) []string {
+	ports := make([]string, 0, len(bindings))
+	for port := range bindings {
+		ports = append(ports, port)
+	}
+	sort.Strings(ports)
+
+	var publish []string
+	for _, port := range ports {
+		entries := bindings[port]
+		if len(entries) == 0 {
+			publish = append(publish, port)
+			continue
+		}
+		for _, binding := range entries {
+			switch {
+			case binding.HostIP != "" && binding.HostPort != "":
+				publish = append(publish, binding.HostIP+":"+binding.HostPort+":"+port)
+			case binding.HostPort != "":
+				publish = append(publish, binding.HostPort+":"+port)
+			case binding.HostIP != "":
+				publish = append(publish, binding.HostIP+"::"+port)
+			default:
+				publish = append(publish, port)
+			}
+		}
+	}
+
+	return dedupeStrings(publish)
+}
+
+func dedupeStrings(in []string) []string {
+	out := make([]string, 0, len(in))
+	seen := make(map[string]struct{}, len(in))
+	for _, value := range in {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		out = append(out, value)
+	}
+
+	if len(out) == 0 {
+		return nil
+	}
+
+	return out
+}
+
+func devicesFromCreateCommand(command []string) []string {
+	var devices []string
+	for i := 0; i < len(command); i++ {
+		switch {
+		case command[i] == deviceFlag:
+			if i+1 < len(command) {
+				devices = append(devices, command[i+1])
+				i++
+			}
+		case strings.HasPrefix(command[i], deviceFlag+"="):
+			devices = append(devices, strings.TrimPrefix(command[i], deviceFlag+"="))
+		}
+	}
+
+	return devices
+}
+
 func (d *Docker) InspectContainer(ctx context.Context, containerName string) (*containermanager.InspectResult, error) {
 	config := containermanager.InspectResult{}
 	args := []string{"inspect", "--type", "container", containerName}
@@ -745,6 +898,24 @@ func (d *Docker) InspectContainer(ctx context.Context, containerName string) (*c
 	config.PidMode = inspect.HostConfig.PidMode
 	config.Env = inspect.Config.Env
 
+	for _, device := range inspect.HostConfig.Devices {
+		path := device.PathOnHost
+		if path == "" {
+			path = device.PathInContainer
+		}
+		if path != "" {
+			config.Devices = append(config.Devices, path)
+		}
+	}
+	if len(config.Devices) == 0 {
+		config.Devices = devicesFromCreateCommand(inspect.Config.CreateCommand)
+	}
+
+	config.Publish = publishFromCreateCommand(inspect.Config.CreateCommand)
+	if len(config.Publish) == 0 {
+		config.Publish = publishFromPortBindings(inspect.HostConfig.PortBindings)
+	}
+
 	// Docker exposes the entrypoint command (distrobox-init args) as Config.Cmd.
 	config.Cmd = inspect.Config.Cmd
 
@@ -760,12 +931,18 @@ func (d *Docker) InspectContainer(ctx context.Context, containerName string) (*c
 			Source:      m.Source,
 			Destination: m.Destination,
 			Options:     mountOptions,
+			Type:        m.Type,
 		})
 	}
 
 	// Check for unshare_groups label
 	if v, ok := inspect.Config.Labels["distrobox.unshare_groups"]; ok && v == "1" {
 		config.UnshareGroups = true
+	}
+
+	// Check for jail label
+	if v, ok := inspect.Config.Labels[containermanager.JailLabelKey]; ok && v == "1" {
+		config.Jail = true
 	}
 
 	// Expose the full label set so callers (e.g. migrate) can read

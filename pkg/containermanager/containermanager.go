@@ -75,6 +75,19 @@ const (
 	// VersionLabelKey is the container label used to record the distrobox
 	// schema version a container was created with.
 	VersionLabelKey = "distrobox.version"
+
+	// JailLabelKey marks a container created by `distrobox create-jail`.
+	JailLabelKey = "distrobox.jail"
+
+	// JailDevicesLabelKey records the devices a jail was asked to expose.
+	//
+	// The container spec cannot be changed after creation (the container
+	// manager has no device flag for updating a container), so enter reconciles
+	// the spec with the host from this list: a device that disappeared is
+	// dropped from the spec and a device that came back is exposed again.
+	// Entries are space separated, because a device spec may itself contain
+	// commas (a CDI list such as "nvidia.com/gpu=0,1").
+	JailDevicesLabelKey = "distrobox.jail.devices"
 )
 
 type Container struct {
@@ -96,6 +109,11 @@ type InspectResult struct {
 	ContainerImage string
 	// Mounts are the bind mounts applied to the container
 	Mounts []MountInfo
+	// Devices are the host devices exposed to the container (e.g. "/dev/kvm").
+	Devices []string
+	// Publish are the published port specs (e.g. "8080:80") recovered from the
+	// container's inspect data.
+	Publish []string
 	// NetworkMode is the container's network mode (e.g., "host")
 	NetworkMode string
 	// IpcMode is the container's IPC mode (e.g., "host")
@@ -110,6 +128,15 @@ type InspectResult struct {
 	Env []string
 	// Labels is the full set of container labels, as key/value pairs.
 	Labels map[string]string
+	// CreateCommand is the container manager's own record of the command that
+	// created the container, including the engine binary. Podman keeps it and
+	// it is the only faithful source for rebuilding a container; Docker does
+	// not expose it, so it is empty there.
+	CreateCommand []string
+	// Jail is true when the container was created in jail mode: the host home,
+	// host root, /dev, /sys and /tmp are not mounted unless explicitly asked
+	// for.
+	Jail bool
 }
 
 // MountInfo represents a single bind mount of a container.
@@ -119,6 +146,9 @@ type MountInfo struct {
 	Source      string
 	Destination string
 	Options     string
+	// Type is the container manager's mount type (for example "bind",
+	// "volume" or "tmpfs"), when the inspect data provides it.
+	Type string
 }
 
 type CreateOptions struct {
@@ -143,6 +173,17 @@ type CreateOptions struct {
 	Init                    bool
 	Nvidia                  bool
 	DryRun                  bool
+	// Jail restricts the container to explicitly requested mounts and devices
+	// (see `distrobox create-jail`).
+	Jail bool
+	// Devices is the list of devices to expose through the container manager
+	// when Jail is set (e.g. /dev/kvm, /dev/dri).
+	Devices []string
+	// Publish is the list of port mappings to forward to the container
+	// manager's --publish flag, using its own syntax
+	// ("[ip:][hostPort:]containerPort[/proto]"). Values are not parsed or
+	// validated here.
+	Publish []string
 	// ScriptsDir is the directory where helper scripts (distrobox-init,
 	// distrobox-export, distrobox-host-exec) are stored. It is resolved
 	// by config.Values.ScriptsDir and passed through so the provider can
@@ -242,6 +283,14 @@ type ContainerManager interface {
 	// container with no distrobox.version label is treated as schema
 	// version 0, so it always needs migration.
 	NeedsMigration(ctx context.Context, containerName string) (bool, error)
+	// IsRootless reports whether the container manager runs containers in a
+	// user namespace. create-jail refuses to run on a rootful manager, where a
+	// jail would not be a security boundary.
+	IsRootless(ctx context.Context) (bool, error)
+	// SupportsDeviceSharing reports whether the manager can expose host devices
+	// to a container. A jail refuses --device when it cannot, instead of
+	// failing in the engine after creation.
+	SupportsDeviceSharing() bool
 }
 
 func PathExists(path string) bool {

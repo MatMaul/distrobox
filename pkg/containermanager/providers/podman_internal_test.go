@@ -38,6 +38,13 @@ import (
 // with usernsNoLimit set, rootless create uses plain keep-id (no :size).
 // The env var (DBX_USERNS_NOLIMIT) is resolved by pkg/config and surfaces
 // here only as the constructor argument.
+// TestPodmanSupportsDeviceSharing pins the capability create-jail relies on: a
+// jail may only take --device on a manager that can expose host devices.
+func TestPodmanSupportsDeviceSharing(t *testing.T) {
+	assert.True(t, NewPodman(false, "sudo", false, false).SupportsDeviceSharing())
+	assert.True(t, NewPodman(true, "sudo", false, false).SupportsDeviceSharing())
+}
+
 func TestPodman_makeCreateCommandUsernsNoLimit(t *testing.T) {
 	podman := NewPodman(false, "sudo", false, true)
 	userEnv := &userenv.UserEnvironment{User: "user", UserID: "1000", GroupID: "1000", Home: "/home/user", Shell: "/bin/sh"}

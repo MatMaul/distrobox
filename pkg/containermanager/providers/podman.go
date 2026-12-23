@@ -85,6 +85,24 @@ func (p *Podman) Name() string {
 	return string(p.command)
 }
 
+// IsRootless asks podman itself: invoking podman as a normal user is rootless,
+// but this also catches wrappers and a root login shell reliably.
+func (p *Podman) IsRootless(ctx context.Context) (bool, error) {
+	out, err := p.run(ctx, []string{"info", "--format", "{{.Host.Security.Rootless}}"}, runOptions{})
+	if err != nil {
+		return false, fmt.Errorf("failed to query podman rootless mode: %w", err)
+	}
+
+	return strings.TrimSpace(out) == "true", nil
+}
+
+// SupportsDeviceSharing reports that podman can expose host devices: rootless it
+// turns them into bind mounts, rootful it hands them to the runtime as device
+// nodes.
+func (p *Podman) SupportsDeviceSharing() bool {
+	return true
+}
+
 // podmanContainer represents the JSON output from `podman ps --format json`.
 type podmanContainer struct {
 	ID     string            `json:"ID"`
@@ -843,6 +861,24 @@ func (p *Podman) InspectContainer(ctx context.Context, containerName string) (*c
 	config.PidMode = inspect.HostConfig.PidMode
 	config.Env = inspect.Config.Env
 
+	for _, device := range inspect.HostConfig.Devices {
+		path := device.PathOnHost
+		if path == "" {
+			path = device.PathInContainer
+		}
+		if path != "" {
+			config.Devices = append(config.Devices, path)
+		}
+	}
+	if len(config.Devices) == 0 {
+		config.Devices = devicesFromCreateCommand(inspect.Config.CreateCommand)
+	}
+
+	config.Publish = publishFromCreateCommand(inspect.Config.CreateCommand)
+	if len(config.Publish) == 0 {
+		config.Publish = publishFromPortBindings(inspect.HostConfig.PortBindings)
+	}
+
 	// Podman exposes the distrobox-init arguments as top-level Args.
 	// Docker exposes them as Config.Cmd. Prefer top-level Args if present,
 	// else fall back to Config.Cmd (for docker compatibility).
@@ -864,6 +900,7 @@ func (p *Podman) InspectContainer(ctx context.Context, containerName string) (*c
 			Source:      m.Source,
 			Destination: m.Destination,
 			Options:     mountOptions,
+			Type:        m.Type,
 		})
 	}
 
@@ -872,9 +909,18 @@ func (p *Podman) InspectContainer(ctx context.Context, containerName string) (*c
 		config.UnshareGroups = true
 	}
 
+	// Check for jail label
+	if v, ok := inspect.Config.Labels[containermanager.JailLabelKey]; ok && v == "1" {
+		config.Jail = true
+	}
+
 	// Expose the full label set so callers (e.g. migrate) can read
 	// distrobox.version and other distrobox-managed labels.
 	config.Labels = inspect.Config.Labels
+
+	// The recorded create command is the only faithful source for rebuilding
+	// the container later (see healJailDevices).
+	config.CreateCommand = inspect.Config.CreateCommand
 
 	// Extract HOME and PATH from container env
 	for _, env := range inspect.Config.Env {

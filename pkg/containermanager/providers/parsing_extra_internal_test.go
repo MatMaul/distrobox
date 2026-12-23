@@ -47,6 +47,13 @@ func TestParsePodmanContainerList_Fixtures(t *testing.T) {
 	assert.Equal(t, "ubuntu-box", got[1].Name)
 }
 
+func TestDevicesFromCreateCommand(t *testing.T) {
+	assert.Equal(t, []string{"/dev/kvm", "/dev/dri"}, devicesFromCreateCommand([]string{
+		"podman", "create", "--device", "/dev/kvm", "--device=/dev/dri", "--name", "jail", "alpine",
+	}))
+	assert.Empty(t, devicesFromCreateCommand([]string{"podman", "create", "alpine"}))
+}
+
 // TestParseContainerList_DockerFixtures asserts the docker `ps --format '{{json .}}'`
 // (JSONL) parser, including the comma-joined Labels string -> map conversion.
 func TestParseContainerList_DockerFixtures(t *testing.T) {

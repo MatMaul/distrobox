@@ -78,6 +78,8 @@ func (s *spyContainerManager) Commit(_ context.Context, _, _ string) error { ret
 func (s *spyContainerManager) NeedsMigration(_ context.Context, _ string) (bool, error) {
 	return false, nil
 }
+func (s *spyContainerManager) IsRootless(_ context.Context) (bool, error) { return true, nil }
+func (s *spyContainerManager) SupportsDeviceSharing() bool                { return true }
 func (s *spyContainerManager) ImageExists(_ context.Context, _ string) bool {
 	return false
 }
