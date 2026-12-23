@@ -692,9 +692,19 @@ func (d *Docker) Enter(
 		return nil
 	}
 
+	if config.Jail {
+		containermanager.PrintJailWarning(printer, options.ContainerName, config)
+	}
+
 	inspectResult, err := d.InspectContainer(ctx, options.ContainerName)
 	if err != nil || inspectResult.ContainerStatus != containermanager.RunningStatus {
 		logTimestamp := containermanager.TimestampNow()
+
+		if config.Jail {
+			// Docker has no way to reconcile a spec with the host, so say what
+			// will break before the start fails on a vanished device.
+			containermanager.PrintJailDevicesGone(printer, options.ContainerName, config.Devices)
+		}
 
 		if err := d.startContainer(ctx, options.ContainerName, progress); err != nil {
 			return err
@@ -1097,7 +1107,12 @@ func (d *Docker) generateEnterCommand(
 	}
 
 	// Working directory
-	workdir, err := containermanager.GetWorkDir(containerConfig.ContainerHome, noWorkDir)
+	workdir, err := containermanager.GetWorkDirForContainer(
+		containerConfig.ContainerHome,
+		noWorkDir,
+		containerConfig.Jail,
+		containerConfig.Mounts,
+	)
 	if err != nil {
 		return nil, nil, fmt.Errorf("error getting the workdir: %w", err)
 	}

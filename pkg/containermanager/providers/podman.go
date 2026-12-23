@@ -669,6 +669,10 @@ func (p *Podman) Enter(
 		return nil
 	}
 
+	if config.Jail {
+		containermanager.PrintJailWarning(printer, options.ContainerName, config)
+	}
+
 	inspectResult, err := p.InspectContainer(ctx, options.ContainerName)
 	if err != nil || inspectResult.ContainerStatus != containermanager.RunningStatus {
 		logTimestamp := containermanager.TimestampNow()
@@ -1051,7 +1055,12 @@ func (p *Podman) generateEnterCommand(
 	}
 
 	// Working directory
-	workdir, err := containermanager.GetWorkDir(containerConfig.ContainerHome, noWorkDir)
+	workdir, err := containermanager.GetWorkDirForContainer(
+		containerConfig.ContainerHome,
+		noWorkDir,
+		containerConfig.Jail,
+		containerConfig.Mounts,
+	)
 	if err != nil {
 		return nil, nil, fmt.Errorf("error getting the workdir: %w", err)
 	}

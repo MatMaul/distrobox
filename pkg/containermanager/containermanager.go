@@ -23,6 +23,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
@@ -482,23 +483,112 @@ func GetWorkDir(containerHome string, noWorkDir bool) (string, error) {
 		return "", fmt.Errorf("error getting working dir: %w", err)
 	}
 
+	return workDirFor(workDir, containerHome, noWorkDir), nil
+}
+
+// GetWorkDirForContainer is GetWorkDir with jail awareness. A jail does not
+// mount the host root at /run/host, so the classic "/run/host" + host-cwd
+// fallback would point at a path that does not exist inside the container.
+// Instead, map the host cwd through the container's bind mounts, falling back
+// to the container home when the cwd is not exposed to the jail.
+func GetWorkDirForContainer(
+	containerHome string,
+	noWorkDir bool,
+	jail bool,
+	mounts []MountInfo,
+) (string, error) {
+	workDir, err := os.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("error getting working dir: %w", err)
+	}
+
+	if jail {
+		return jailWorkDir(workDir, containerHome, noWorkDir, mounts), nil
+	}
+
+	return workDirFor(workDir, containerHome, noWorkDir), nil
+}
+
+func workDirFor(workDir, containerHome string, noWorkDir bool) string {
 	if noWorkDir {
-		return containerHome, nil
+		return containerHome
 	}
 
 	if workDir == "" && containerHome == "" {
-		return "/", nil
+		return "/"
 	}
 
 	if workDir == "" {
-		return containerHome, nil
+		return containerHome
 	}
 
 	if !strings.Contains(workDir, containerHome) {
-		return "/run/host" + workDir, nil
+		return "/run/host" + workDir
 	}
 
-	return workDir, nil
+	return workDir
+}
+
+// jailWorkDir maps the host working directory into the jail. We look for the
+// bind mount that covers it (longest source wins) and rewrite it to the mount's
+// destination. A private jail home is not a mount, so a cwd under the host home
+// path falls back to the container home instead of pointing at an unmounted
+// host directory. When nothing matches, the container home is used.
+func jailWorkDir(hostWorkDir, containerHome string, noWorkDir bool, mounts []MountInfo) string {
+	if noWorkDir || hostWorkDir == "" {
+		return containerHome
+	}
+
+	candidates := []string{filepath.Clean(hostWorkDir)}
+	if resolved, err := filepath.EvalSymlinks(hostWorkDir); err == nil && resolved != candidates[0] {
+		candidates = append(candidates, resolved)
+	}
+
+	bestLen := 0
+	mapped := ""
+	for _, mount := range mounts {
+		if mount.Source == "" || mount.Destination == "" || filepath.Clean(mount.Source) == "/" {
+			continue
+		}
+		if candidateDest, sourceLen, ok := mapWorkDirCandidate(candidates, mount); ok && sourceLen > bestLen {
+			bestLen = sourceLen
+			mapped = candidateDest
+		}
+	}
+
+	if mapped != "" {
+		return mapped
+	}
+
+	return containerHome
+}
+
+// mapWorkDirCandidate returns the container path for a host candidate covered
+// by mount, along with the length of the matching source (so callers can prefer
+// the most specific mount).
+func mapWorkDirCandidate(candidates []string, mount MountInfo) (string, int, bool) {
+	source := filepath.Clean(mount.Source)
+	sources := []string{source}
+	if resolved, err := filepath.EvalSymlinks(source); err == nil && resolved != source {
+		sources = append(sources, resolved)
+	}
+
+	bestLen := 0
+	mapped := ""
+	for _, candidate := range candidates {
+		for _, src := range sources {
+			if candidate != src && !strings.HasPrefix(candidate, src+"/") {
+				continue
+			}
+			rel := strings.TrimPrefix(candidate, src)
+			if len(src) > bestLen {
+				bestLen = len(src)
+				mapped = filepath.Join(mount.Destination, rel)
+			}
+		}
+	}
+
+	return mapped, bestLen, mapped != ""
 }
 
 func BuildCommandArgs(customCommand []string, user string, noTTY bool, unshareGroups bool) []string {

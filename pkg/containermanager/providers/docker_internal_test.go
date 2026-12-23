@@ -20,6 +20,7 @@
 package providers
 
 import (
+	"bytes"
 	"io"
 	"os"
 	"path/filepath"
@@ -871,4 +872,42 @@ func dockerFakeInspectFullJSON() string {
     "Cmd": ["/usr/bin/entrypoint", "my-box", "init", "--nvidia"]
   }
 }]`
+}
+
+// TestDockerEnterWarnsAboutGoneJailDevice covers the Docker counterpart of the
+// podman heal: Docker cannot rewrite a container's device set, so enter must say
+// which device is gone instead of only surfacing the runtime failure.
+func TestDockerEnterWarnsAboutGoneJailDevice(t *testing.T) {
+	installFakeDockerRuntime(t)
+	t.Setenv("FAKE_INSPECT_STDOUT", `[{
+  "Id": "jail-id",
+  "State": {"Status": "exited"},
+  "Config": {
+    "Labels": {"distrobox.jail": "1"},
+    "Env": ["HOME=/home/testuser", "PATH=/usr/bin:/bin"]
+  },
+  "HostConfig": {"Devices": [
+    {"PathOnHost": "/dev/distrobox-test-missing-device", "PathInContainer": "/dev/distrobox-test-missing-device"}
+  ]}
+}]`)
+	t.Setenv("FAKE_START_EXIT", "9")
+	t.Setenv("FAKE_START_STDERR", "start failed")
+
+	var output bytes.Buffer
+
+	err := NewDocker(false, "sudo", false).Enter(
+		t.Context(),
+		containermanager.EnterOptions{
+			ContainerName: "jail",
+			NoTTY:         true,
+			NoWorkDir:     true,
+		},
+		ui.NewDevNullProgress(),
+		ui.NewPrinter(&output, false),
+	)
+
+	require.Error(t, err)
+	assert.Contains(t, output.String(), "/dev/distrobox-test-missing-device")
+	assert.Contains(t, output.String(), "starting it will fail")
+	assert.Contains(t, output.String(), "recreate the jail")
 }
