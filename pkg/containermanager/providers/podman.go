@@ -661,6 +661,13 @@ func (p *Podman) Enter(
 
 	commandArgs := containermanager.BuildCommandArgs(options.CustomCommand, user, options.NoTTY, config.UnshareGroups)
 
+	// A jail cannot start while its spec references a device that is gone, or
+	// keep missing one that came back, and the spec cannot be changed in place:
+	// reconcile it with the host before any start attempt.
+	if config, err = p.reconcileJailDevices(ctx, options.ContainerName, config, printer, options.DryRun); err != nil {
+		return err
+	}
+
 	if options.DryRun {
 		command = append(command, commandArgs...)
 		//nolint:forbidigo // Print command in dry-run mode
