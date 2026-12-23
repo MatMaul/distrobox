@@ -25,12 +25,13 @@ import (
 	"github.com/urfave/cli/v3"
 )
 
-// PrepareArgs lets `enter` and `ephemeral` accept distrobox flags after the
-// container name, like the bash distrobox-enter (which only starts the command
-// at -e/--exec/--). urfave's StopOnNthArg can't express this: it stops at the
-// first positional and can't tell the name from the command. So we find the
-// command ourselves and splice a bare "--" in front of it, then let urfave
-// parse the rest. It runs at the entrypoint because urfave has no pre-parse hook.
+// PrepareArgs lets `enter`, `ephemeral` and `acp-jail` accept distrobox flags
+// after the container name, like the bash distrobox-enter (which only starts
+// the command at -e/--exec/--). urfave's StopOnNthArg can't express this: it
+// stops at the first positional and can't tell the name from the command. So
+// we find the command ourselves and splice a bare "--" in front of it, then
+// let urfave parse the rest. It runs at the entrypoint because urfave has no
+// pre-parse hook.
 func PrepareArgs(root *cli.Command, args []string) []string {
 	if len(args) < 2 {
 		return args
@@ -57,7 +58,7 @@ func PrepareArgs(root *cli.Command, args []string) []string {
 	}
 
 	sub := root.Command(args[i])
-	if sub == nil || (sub.Name != "enter" && sub.Name != "ephemeral") { //nolint:goconst // literal shared with root.go's completer switch
+	if sub == nil || (sub.Name != "enter" && sub.Name != "ephemeral" && sub.Name != "acp-jail") { //nolint:goconst // literal shared with root.go's completer switch
 		return args
 	}
 
@@ -65,8 +66,9 @@ func PrepareArgs(root *cli.Command, args []string) []string {
 	flags := append(append([]cli.Flag{}, sub.Flags...), root.Flags...)
 
 	// enter takes the first bare token as the name, unless one is already
-	// supplied via --name's default (DBX_CONTAINER_NAME/config). ephemeral has
-	// no positional name, so its first bare token is already the command.
+	// supplied via --name's default (DBX_CONTAINER_NAME/config). ephemeral and
+	// acp-jail have no positional name, so their first bare token is already
+	// the command.
 	nameSeen := true
 	if sub.Name == "enter" {
 		nameSeen = nameFlagDefault(sub.Flags) != ""

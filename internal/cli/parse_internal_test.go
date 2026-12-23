@@ -120,6 +120,16 @@ func TestPrepareArgs(t *testing.T) {
 			want: []string{"distrobox", "ephemeral", "--", "bash", "-c", "echo"},
 		},
 		{
+			name: "acp-jail implicit command",
+			in:   []string{"distrobox", "acp-jail", "vibe-acp"},
+			want: []string{"distrobox", "acp-jail", "--", "vibe-acp"},
+		},
+		{
+			name: "acp-jail --name then command with flag",
+			in:   []string{"distrobox", "acp-jail", "--name", "myacpjail", "vibe-acp", "--flag"},
+			want: []string{"distrobox", "acp-jail", "--name", "myacpjail", "--", "vibe-acp", "--flag"},
+		},
+		{
 			name: "non-exec subcommand is left untouched",
 			in:   []string{"distrobox", "list", "--verbose"},
 			want: []string{"distrobox", "list", "--verbose"},
