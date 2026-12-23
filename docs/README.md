@@ -57,9 +57,11 @@ graphical apps (X11/Wayland), and audio.
     - [Install on the Steamdeck](posts/steamdeck_guide.md)
   - [Containers Distros](compatibility.md#containers-distros)
 - [Usage](usage/usage.md)
+  - [Jails for agents and untrusted workloads](jail.md)
   - [Outside the distrobox](usage/usage.md#outside-the-distrobox)
     - [distrobox-assemble](usage/distrobox-assemble.md)
     - [distrobox-create](usage/distrobox-create.md)
+    - [distrobox-create-jail](usage/distrobox-create-jail.md)
     - [distrobox-enter](usage/distrobox-enter.md)
     - [distrobox-ephemeral](usage/distrobox-ephemeral.md)
     - [distrobox-generate-entry](usage/distrobox-generate-entry.md)
@@ -247,6 +249,10 @@ available here: [#28 Sandboxed mode](https://github.com/89luca89/distrobox/issue
 
 If you are looking for something similar to Distrobox but with sandboxing capabilities,
 there are other options to consider which do prioritise isolation such as [Litterbox](https://github.com/Gerharddc/litterbox).
+
+If you want a middle ground for running untrusted code or AI agents, see
+[distrobox create-jail](jail.md): it requires a rootless container manager and
+only mounts the host paths you pass explicitly.
 
 ---
 

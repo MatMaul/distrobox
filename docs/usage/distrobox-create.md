@@ -10,6 +10,10 @@ The created container will be tightly integrated with the host, allowing sharing
 the HOME directory of the user, external storage, external usb devices and
 graphical apps (X11/Wayland), and audio.
 
+For a restricted container that only sees explicitly mounted paths (for example
+to run untrusted code or AI agents), see
+[distrobox create-jail](distrobox-create-jail.md).
+
 # SYNOPSIS
 
 **distrobox create**
@@ -26,7 +30,9 @@ graphical apps (X11/Wayland), and audio.
 				this will be useful to either rename an existing distrobox or have multiple copies
 				of the same environment.
 	--home/-H:		select a custom HOME directory for the container. Useful to avoid host's home littering with temp files.
-	--volume:		additional volumes to add to the container
+	--volume:		additional volumes to add to the container (repeatable).
+				A value without ':' is a host path mounted read-write at the
+				same absolute path; use SOURCE:DEST[:ro|rw] otherwise.
 	--additional-flags/-a:	additional flags to pass to the container manager command
 	--additional-packages/-ap:	additional packages to install during initial container setup
 	--init-hooks:		additional commands to execute at the end of container initialization
@@ -155,8 +161,12 @@ For example:
 	podman container inspect dev-arch | jq '.[0].HostConfig,.PidsLimit'
 	0
 
-Additional volumes can be specified using the `--volume` flag. This flag follows the
-same standard as `docker` and `podman` to specify the mount point so `--volume SOURCE_PATH:DEST_PATH:MODE`.
+Additional volumes can be specified using the `--volume` flag. The
+`SOURCE_PATH:DEST_PATH:MODE` form follows the same standard as `docker` and
+`podman`. As a shorthand, a value without `:` is treated as a host path and
+mounted read-write at the same absolute path (for example `--volume ./project`
+or `--volume folder`); it is never an anonymous volume. Use the `SOURCE:DEST`
+form for a different destination or a named volume.
 
 	distrobox create --image docker.io/library/archlinux --name dev-arch --volume /usr/share/:/var/test:ro
 

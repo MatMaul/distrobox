@@ -3,6 +3,7 @@
   - [Outside the distrobox](#outside-the-distrobox)
     - [distrobox-assemble](distrobox-assemble.md)
     - [distrobox-create](distrobox-create.md)
+    - [distrobox-create-jail](distrobox-create-jail.md)
     - [distrobox-enter](distrobox-enter.md)
     - [distrobox-ephemeral](distrobox-ephemeral.md)
     - [distrobox-list](distrobox-list.md)
