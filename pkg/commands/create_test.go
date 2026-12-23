@@ -100,3 +100,38 @@ func TestCreateCommand_Execute_AdditionalFlagsAcrossMultipleEntries(t *testing.T
 	opts := mock.Spy.Create[0][0].(containermanager.CreateOptions)
 	assert.Equal(t, []string{"--a", "--b", "--c=1", "--d", "--e"}, opts.AdditionalFlags)
 }
+
+func TestCreateCommand_Execute_BareVolumeNormalizedToBind(t *testing.T) {
+	dir := t.TempDir()
+	mock := &testutil.MockContainerManager{}
+	cmd := newTestCreateCommand(mock)
+
+	_, err := cmd.Execute(context.Background(), commands.CreateOptions{
+		ContainerImage:    "alpine:latest",
+		ContainerName:     "box",
+		AdditionalVolumes: []string{dir},
+		NonInteractive:    true,
+	})
+
+	require.NoError(t, err)
+	require.Len(t, mock.Spy.Create, 1)
+	opts := mock.Spy.Create[0][0].(containermanager.CreateOptions)
+	assert.Equal(t, []string{dir + ":" + dir}, opts.AdditionalVolumes)
+}
+
+func TestCreateCommand_Execute_SourceDestVolumeUnchanged(t *testing.T) {
+	mock := &testutil.MockContainerManager{}
+	cmd := newTestCreateCommand(mock)
+
+	_, err := cmd.Execute(context.Background(), commands.CreateOptions{
+		ContainerImage:    "alpine:latest",
+		ContainerName:     "box",
+		AdditionalVolumes: []string{"myvol:/data"},
+		NonInteractive:    true,
+	})
+
+	require.NoError(t, err)
+	require.Len(t, mock.Spy.Create, 1)
+	opts := mock.Spy.Create[0][0].(containermanager.CreateOptions)
+	assert.Equal(t, []string{"myvol:/data"}, opts.AdditionalVolumes)
+}

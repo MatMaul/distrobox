@@ -131,6 +131,13 @@ func (c *CreateCommand) Execute(ctx context.Context, opts CreateOptions) (*Creat
 		return nil, &ContainerAlreadyExistsError{ContainerName: containerName}
 	}
 
+	additionalVolumes := splitFields(opts.AdditionalVolumes)
+	additionalFlags := splitFields(opts.AdditionalFlags)
+	additionalVolumes, err = normalizeCreateVolumes(additionalVolumes)
+	if err != nil {
+		return nil, err
+	}
+
 	if opts.ContainerClone != "" && !opts.DryRun {
 		cloneImage, err := c.clone(ctx, opts.ContainerClone)
 		if err != nil {
@@ -160,8 +167,8 @@ func (c *CreateCommand) Execute(ctx context.Context, opts CreateOptions) (*Creat
 			UnshareIPC:              opts.UnshareIpc,
 			UnshareNetNS:            opts.UnshareNetNs,
 			UnshareProcess:          opts.UnshareProcess,
-			AdditionalFlags:         splitFields(opts.AdditionalFlags),
-			AdditionalVolumes:       splitFields(opts.AdditionalVolumes),
+			AdditionalFlags:         additionalFlags,
+			AdditionalVolumes:       additionalVolumes,
 			AdditionalPackages:      opts.AdditionalPackages,
 			ContainerPreInitHook:    opts.ContainerPreInitHook,
 			ContainerInitHook:       opts.ContainerInitHook,
