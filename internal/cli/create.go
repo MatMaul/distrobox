@@ -264,8 +264,9 @@ func createAction(ctx context.Context, cmd *cli.Command, cfg *config.Values) err
 
 	progress := ui.NewProgress(os.Stderr)
 	prompter := ui.NewPrompter(*bufio.NewReader(os.Stdin), os.Stdout)
+	printer := ui.NewPrinter(os.Stderr, true)
 
-	createCmd := commands.NewCreateCommand(cfg, containerManager, progress, prompter)
+	createCmd := commands.NewCreateCommand(cfg, containerManager, progress, prompter, printer)
 	result, err := createCmd.Execute(ctx, opts)
 
 	var containerAlreadyExistsErr *commands.ContainerAlreadyExistsError

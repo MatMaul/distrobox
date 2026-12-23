@@ -183,7 +183,7 @@ func offerCreateMissing(
 
 	progress := ui.NewProgress(os.Stderr)
 	prompter := ui.NewPrompter(*bufio.NewReader(os.Stdin), os.Stdout)
-	createCmd := commands.NewCreateCommand(cfg, cm, progress, prompter)
+	createCmd := commands.NewCreateCommand(cfg, cm, progress, prompter, errPrinter)
 	_, err := createCmd.Execute(ctx, commands.CreateOptions{
 		ContainerName:  containerName,
 		ContainerImage: image,

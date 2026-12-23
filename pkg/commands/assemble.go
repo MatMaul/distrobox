@@ -72,10 +72,10 @@ func NewAssembleCommand(
 	cmRoot := cm.CloneAsRoot()
 	return &AssembleCommand{
 		cfg:           cfg,
-		createCmd:     NewCreateCommand(cfg, cm, ui.NewDevNullProgress(), prompter),
+		createCmd:     NewCreateCommand(cfg, cm, ui.NewDevNullProgress(), prompter, printer),
 		rmCmd:         NewRmCommand(cfg, cm, prompter, printer),
 		enterCmd:      NewEnterCommand(cfg, cm, progress, printer),
-		createCmdRoot: NewCreateCommand(cfg, cmRoot, ui.NewDevNullProgress(), prompter),
+		createCmdRoot: NewCreateCommand(cfg, cmRoot, ui.NewDevNullProgress(), prompter, printer),
 		rmCmdRoot:     NewRmCommand(cfg, cmRoot, prompter, printer),
 		enterCmdRoot:  NewEnterCommand(cfg, cmRoot, progress, printer),
 		progress:      progress,

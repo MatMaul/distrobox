@@ -64,7 +64,7 @@ func NewEphemeralCommand(
 	return &EphemeralCommand{
 		cfg:              cfg,
 		containerManager: cm,
-		createCmd:        NewCreateCommand(cfg, cm, progress, prompter),
+		createCmd:        NewCreateCommand(cfg, cm, progress, prompter, printer),
 		enterCmd:         NewEnterCommand(cfg, cm, progress, printer),
 		rmCmd:            NewRmCommand(cfg, cm, prompter, printer),
 		printer:          printer,
