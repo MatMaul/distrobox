@@ -59,6 +59,7 @@ graphical apps (X11/Wayland), and audio.
 - [Usage](usage/usage.md)
   - [Jails for agents and untrusted workloads](jail.md)
   - [Outside the distrobox](usage/usage.md#outside-the-distrobox)
+    - [distrobox-acp-jail](usage/distrobox-acp-jail.md)
     - [distrobox-assemble](usage/distrobox-assemble.md)
     - [distrobox-create](usage/distrobox-create.md)
     - [distrobox-create-jail](usage/distrobox-create-jail.md)

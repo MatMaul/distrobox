@@ -1,0 +1,102 @@
+.\
+.\"
+.TH "DISTROBOX\-ACP\-JAIL" "1" "Dec 2026" "Distrobox" "User Manual"
+.SH NAME
+.IP
+.EX
+distrobox acp\-jail
+.EE
+.SH DESCRIPTION
+\f[CR]distrobox acp\-jail\f[R] runs an \c
+.UR https://agentclientprotocol.com
+Agent Client Protocol
+.UE \c
+\ (ACP) agent inside an existing jail created with
+\f[CR]distrobox create\-jail\f[R].
+.PP
+The jail is selected by matching the name of the current directory to
+the container name, or explicitly with \f[CR]\-\-name\f[R].
+The jail must exist, must be a jail, and must expose the current
+directory at the same absolute path through a \f[CR]\-\-volume\f[R]
+mount, because ACP clients send absolute host paths.
+.PP
+Everything after the options is executed inside the jail as the agent
+command.
+The command runs without a TTY and with stdio attached, and container
+startup output is written to stderr, so stdout carries only the ACP
+stream.
+Once the container is ready, \f[CR]acp\-jail\f[R] replaces itself with
+the container manager\(cqs \f[CR]exec\f[R] process, so signals and the
+agent\(cqs exit status pass through unchanged.
+.PP
+The jail must already have the ACP agent installed and available on
+\f[CR]PATH\f[R].
+\f[CR]acp\-jail\f[R] does not install packages or provision the agent;
+install it when creating the jail (for example with
+\f[CR]\-\-additional\-packages\f[R]) or inside the container beforehand.
+.SH SYNOPSIS
+\f[B]distrobox acp\-jail\f[R]
+.IP
+.EX
+\-\-name/\-n:  name of the jail to use     default: name of the current directory
+\-\-help/\-h:  show this message
+\-\-verbose/\-v:   show more verbosity
+\-\-version/\-V:   show version
+.EE
+.SH EXAMPLES
+Launch an ACP agent in the jail named after the current directory:
+.IP
+.EX
+distrobox acp\-jail vibe\-acp
+.EE
+.PP
+Launch an ACP agent in a specific jail:
+.IP
+.EX
+distrobox acp\-jail \-\-name myacpjail vibe\-acp
+.EE
+.PP
+Pass flags to the agent after the bare \f[CR]\-\-\f[R] separator:
+.IP
+.EX
+distrobox acp\-jail \-\-name myacpjail \-\- vibe\-acp \-\-flag
+.EE
+.PP
+Create a jail that can be used from a project directory, then launch the
+agent from inside that directory:
+.IP
+.EX
+distrobox create\-jail \-\-image alpine:latest \-\-name myproject \-\-volume \(ti/myproject
+cd \(ti/myproject
+distrobox acp\-jail vibe\-acp
+.EE
+.SH CAVEATS
+.IP \(bu 2
+The jail must already exist and already have the ACP agent command
+installed and available on its \f[CR]PATH\f[R].
+\f[CR]acp\-jail\f[R] does not install the agent, never creates a
+container and never falls back to a regular distrobox.
+.IP \(bu 2
+The jail must have the \f[CR]distrobox.jail\f[R] label.
+Regular containers are rejected.
+.IP \(bu 2
+The current host directory must be covered by one of the jail\(cqs
+\f[CR]\-\-volume\f[R] mounts at the same absolute path inside the jail.
+A directory that is not exposed, or that is exposed at a different path,
+is rejected instead of silently starting in the container HOME or
+handing the agent unreachable host paths.
+.IP \(bu 2
+\f[CR]acp\-jail\f[R] is rootless\-only, like \f[CR]create\-jail\f[R].
+A rootful container manager is not a security boundary for jails.
+.SH SEE ALSO
+.IP
+.EX
+man distrobox\-create\-jail
+man distrobox\-enter
+.EE
+.SH ENVIRONMENT VARIABLES
+.IP
+.EX
+DBX_CONTAINER_MANAGER
+DBX_SUDO_PROGRAM
+.EE

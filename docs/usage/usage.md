@@ -1,6 +1,7 @@
 <!-- markdownlint-disable MD010 MD051 -->
 - [Distrobox](../README.md)
   - [Outside the distrobox](#outside-the-distrobox)
+    - [distrobox-acp-jail](distrobox-acp-jail.md)
     - [distrobox-assemble](distrobox-assemble.md)
     - [distrobox-create](distrobox-create.md)
     - [distrobox-create-jail](distrobox-create-jail.md)

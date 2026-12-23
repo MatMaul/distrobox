@@ -218,6 +218,16 @@ directory is covered by a `--volume` mount, it is mapped to the destination path
 inside the jail; otherwise the session starts in the container HOME instead of
 the unmounted `/run/host` path.
 
+`distrobox acp-jail` runs an ACP agent inside an existing jail. The jail must
+already have the agent installed and available on its `PATH`; `acp-jail` does
+not install packages. It selects the jail from `--name`, or from the name of the
+current directory when `--name` is omitted. It refuses containers that are not
+jails and refuses to run when the current directory is not exposed to the jail
+at the same absolute path (ACP clients send host paths), then replaces itself
+with the container manager's TTY-less `exec` process so stdout carries only the
+ACP stream and signals and the agent's exit status pass through unchanged. See
+[usage/distrobox-acp-jail.md](usage/distrobox-acp-jail.md).
+
 On entry, distrobox prints a warning listing the host resources the jail
 exposes: the host paths mounted into it, the devices it can access, any
 published ports, and any shared `/dev`, `/sys` or namespaces. Host paths under
@@ -264,3 +274,8 @@ form that would mount it.
 
 	cd ~/project
 	distrobox create-jail .
+	distrobox acp-jail vibe-acp
+
+That pairing is deliberate. `acp-jail` picks the jail named after the current
+directory, and expects the current directory to be mounted at the same path
+inside it, which is exactly what `create-jail .` sets up.
