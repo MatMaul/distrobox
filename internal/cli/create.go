@@ -25,6 +25,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 
 	"github.com/urfave/cli/v3"
 
@@ -112,8 +114,9 @@ of the same environment.`,
 				Usage:   "select a custom HOME directory for the container. Useful to avoid host's home littering with temp files.",
 			},
 			&cli.StringSliceFlag{
-				Name:  "volume",
-				Usage: "additional volumes to add to the container",
+				Name: "volume",
+				Usage: `additional volumes to add to the container.
+	a value without ':' is a host path mounted at the same absolute path; use SOURCE:DEST[:ro|rw] otherwise`,
 			},
 			&cli.StringSliceFlag{
 				Name:    "additional-flags",
@@ -198,6 +201,13 @@ may require additional packages depending on the container image: https://github
 }
 
 func createAction(ctx context.Context, cmd *cli.Command, cfg *config.Values) error {
+	return runCreateAction(ctx, cmd, cfg, false)
+}
+
+// runCreateAction is shared by `create` and `create-jail`. The jail flag changes
+// the isolation defaults and which flags are read, but the pull/create/entry
+// pipeline is identical.
+func runCreateAction(ctx context.Context, cmd *cli.Command, cfg *config.Values, jail bool) error {
 	if cmd.Bool("compatibility") {
 		err := showCompatibility(ctx)
 		if err != nil {
@@ -211,60 +221,14 @@ func createAction(ctx context.Context, cmd *cli.Command, cfg *config.Values) err
 		return errors.New("container manager not found in context")
 	}
 
-	generateEntry := cfg.GenerateEntry && !cmd.Bool("no-entry")
-
-	opts := commands.CreateOptions{
-		ContainerImage:          cmd.String("image"),
-		ContainerName:           cmd.String("name"),
-		ContainerHostname:       cmd.String("hostname"),
-		ContainerHomePrefix:     cfg.ContainerHomePrefix,
-		ContainerClone:          cmd.String("clone"),
-		UnshareNetNs:            cmd.Bool("unshare-netns") || cmd.Bool("unshare-all"),
-		UnshareDevsys:           cmd.Bool("unshare-devsys") || cmd.Bool("unshare-all"),
-		UnshareGroups:           cmd.Bool("unshare-groups") || cmd.Bool("unshare-all") || cmd.Bool("init"),
-		UnshareIpc:              cmd.Bool("unshare-ipc") || cmd.Bool("unshare-all"),
-		UnshareProcess:          cmd.Bool("unshare-process") || cmd.Bool("unshare-all") || cmd.Bool("init"),
-		AdditionalFlags:         cmd.StringSlice("additional-flags"),
-		AdditionalVolumes:       cmd.StringSlice("volume"),
-		AdditionalPackages:      cmd.StringSlice("additional-packages"),
-		Nopasswd:                cmd.Bool("absolutely-disable-root-password-i-am-really-positively-sure"),
-		ContainerUserCustomHome: cmd.String("home"),
-		Init:                    cmd.Bool("init"),
-		Nvidia:                  cmd.Bool("nvidia"),
-		ContainerInitHook:       cmd.String("init-hooks"),
-		ContainerPreInitHook:    cmd.String("pre-init-hooks"),
-		ContainerPlatform:       cmd.String("platform"),
-		DryRun:                  cmd.Bool("dry-run"),
-		GenerateEntry:           generateEntry,
-		Rootful:                 cmd.Bool("root"),
-		ContainerAlwaysPull:     cmd.Bool("pull"),
-		NonInteractive:          cmd.Bool("yes"),
-	}
-
-	// Setting Value: to the resolved default (so --help is honest) means
-	// cmd.String("name"/"hostname") returns that default even when the user
-	// passed nothing on the CLI. Two shell branches rely on the option being
-	// empty to fire — basename(image) in makeContainerName
-	// (distrobox-create:495-497) and the `<name>.<host>` prefix under
-	// --unshare-netns in makeContainerHostname (lines 503-505). When neither
-	// the flag nor the env var was supplied, restore "" so they still fire.
-	if !cmd.IsSet("name") && cfg.ContainerName == "" {
-		opts.ContainerName = ""
-	}
-	if !cmd.IsSet("hostname") && cfg.ContainerHostname == "" {
-		opts.ContainerHostname = ""
-	}
-
-	// Positional container_name overrides --name, matching the shell
-	// (distrobox-create:453-461) so `distrobox create --image alpine my-box`
-	// names the box `my-box`.
-	if positional := cmd.Args().First(); positional != "" {
-		opts.ContainerName = positional
+	printer := ui.NewPrinter(os.Stderr, true)
+	opts, err := buildCreateOptions(cmd, cfg, jail, printer)
+	if err != nil {
+		return err
 	}
 
 	progress := ui.NewProgress(os.Stderr)
 	prompter := ui.NewPrompter(*bufio.NewReader(os.Stdin), os.Stdout)
-	printer := ui.NewPrinter(os.Stderr, true)
 
 	createCmd := commands.NewCreateCommand(cfg, containerManager, progress, prompter, printer)
 	result, err := createCmd.Execute(ctx, opts)
@@ -284,8 +248,169 @@ func createAction(ctx context.Context, cmd *cli.Command, cfg *config.Values) err
 	}
 
 	if !opts.DryRun {
-		printCreateCompleted(progress, result.ContainerName, opts.Rootful)
+		if jail {
+			printJailCompleted(progress, result.ContainerName)
+		} else {
+			printCreateCompleted(progress, result.ContainerName, opts.Rootful)
+		}
 	}
+
+	return nil
+}
+
+// buildCreateOptions maps the CLI flags onto the command-layer options. The jail
+// flag changes the isolation defaults and which flags are read.
+func buildCreateOptions(
+	cmd *cli.Command,
+	cfg *config.Values,
+	jail bool,
+	printer *ui.Printer,
+) (commands.CreateOptions, error) {
+	generateEntry := cfg.GenerateEntry && !cmd.Bool("no-entry")
+
+	unshareNetNs := cmd.Bool("unshare-netns")
+	unshareGroups := cmd.Bool("unshare-groups") || cmd.Bool("init")
+	var unshareDevsys, unshareIpc, unshareProcess bool
+	if jail {
+		// A jail isolates the namespaces that leak host state by default; the
+		// share-host-* flags are the explicit opt-outs.
+		unshareDevsys = !cmd.Bool("share-host-dev-sys")
+		unshareIpc = !cmd.Bool("share-host-ipc")
+		unshareNetNs = !cmd.Bool("share-host-netns")
+		// --init must own PID 1, so it always isolates the PID namespace.
+		unshareProcess = !cmd.Bool("share-host-pid") || cmd.Bool("init")
+	} else {
+		unshareNetNs = unshareNetNs || cmd.Bool("unshare-all")
+		unshareDevsys = cmd.Bool("unshare-devsys") || cmd.Bool("unshare-all")
+		unshareIpc = cmd.Bool("unshare-ipc") || cmd.Bool("unshare-all")
+		unshareProcess = cmd.Bool("unshare-process") || cmd.Bool("unshare-all") || cmd.Bool("init")
+		unshareGroups = unshareGroups || cmd.Bool("unshare-all")
+	}
+
+	customHome := cmd.String("home")
+	homePrefix := cfg.ContainerHomePrefix
+	if jail {
+		// Do not inherit DBX_CONTAINER_CUSTOM_HOME / DBX_CONTAINER_HOME_PREFIX:
+		// a jail's HOME must stay inside the container unless the user asks
+		// for a host-backed home explicitly.
+		homePrefix = ""
+		if !cmd.IsSet("home") {
+			customHome = ""
+		}
+	}
+
+	// --publish only exists on create-jail: a jail has its own network
+	// namespace, so publishing is how its ports become reachable from the host.
+	// With --share-host-netns the jail already shares the host network, so
+	// published ports are ignored (managers reject the combination).
+	var publish []string
+	if jail && unshareNetNs {
+		publish = cmd.StringSlice("publish")
+	}
+
+	opts := commands.CreateOptions{
+		ContainerImage:          cmd.String("image"),
+		ContainerName:           cmd.String("name"),
+		ContainerHostname:       cmd.String("hostname"),
+		ContainerHomePrefix:     homePrefix,
+		ContainerClone:          cmd.String("clone"),
+		UnshareNetNs:            unshareNetNs,
+		UnshareDevsys:           unshareDevsys,
+		UnshareGroups:           unshareGroups,
+		UnshareIpc:              unshareIpc,
+		UnshareProcess:          unshareProcess,
+		AdditionalFlags:         cmd.StringSlice("additional-flags"),
+		AdditionalVolumes:       cmd.StringSlice("volume"),
+		AdditionalPackages:      cmd.StringSlice("additional-packages"),
+		Nopasswd:                cmd.Bool("absolutely-disable-root-password-i-am-really-positively-sure"),
+		ContainerUserCustomHome: customHome,
+		Init:                    cmd.Bool("init"),
+		Nvidia:                  cmd.Bool("nvidia"),
+		ContainerInitHook:       cmd.String("init-hooks"),
+		ContainerPreInitHook:    cmd.String("pre-init-hooks"),
+		ContainerPlatform:       cmd.String("platform"),
+		DryRun:                  cmd.Bool("dry-run"),
+		GenerateEntry:           generateEntry,
+		Rootful:                 cmd.Bool("root"),
+		ContainerAlwaysPull:     cmd.Bool("pull"),
+		NonInteractive:          cmd.Bool("yes"),
+		Jail:                    jail,
+		Devices:                 cmd.StringSlice("device"),
+		Publish:                 publish,
+	}
+
+	// Setting Value: to the resolved default (so --help is honest) means
+	// cmd.String("hostname") returns that default even when the user passed
+	// nothing on the CLI.
+	if !cmd.IsSet("hostname") && cfg.ContainerHostname == "" {
+		opts.ContainerHostname = ""
+	}
+
+	if err := applyNameAndWorkspace(cmd, cfg, jail, printer, &opts); err != nil {
+		return commands.CreateOptions{}, err
+	}
+
+	return opts, nil
+}
+
+// applyNameAndWorkspace resolves the container name from --name, the
+// configuration and the positional argument. For create-jail, a single
+// positional argument written as a path is the workspace to mount rather than a
+// name, so the jail is named after that directory.
+func applyNameAndWorkspace(
+	cmd *cli.Command,
+	cfg *config.Values,
+	jail bool,
+	printer *ui.Printer,
+	opts *commands.CreateOptions,
+) error {
+	// Setting Value: to the resolved default (so --help is honest) means
+	// cmd.String("name") returns that default even when the user passed nothing
+	// on the CLI. The basename(image) branch in makeContainerName
+	// (distrobox-create:495-497) relies on the name being empty to fire. When
+	// neither the flag nor the env var was supplied, restore "" so it still
+	// does.
+	if !cmd.IsSet("name") && cfg.ContainerName == "" {
+		opts.ContainerName = ""
+	}
+
+	// A name from --name or the configuration wins over one derived from a
+	// workspace directory.
+	explicitName := opts.ContainerName
+
+	// Positional container_name overrides --name, matching the shell
+	// (distrobox-create:453-461) so `distrobox create --image alpine my-box`
+	// names the box `my-box`.
+	positional := cmd.Args().First()
+	if positional == "" {
+		return nil
+	}
+	opts.ContainerName = positional
+
+	if !jail || cmd.Args().Len() != 1 {
+		return nil
+	}
+
+	// Only a path is a workspace; a bare word stays the container name. Warn
+	// when that name is also a directory, since mounting it needs ./ in front.
+	if !commands.IsHostPath(positional) {
+		warnBareDirectoryName(printer, positional)
+		return nil
+	}
+
+	// A single positional path is the jail's workspace: it is mounted at the
+	// same absolute path and gives the jail its name.
+	workspace, err := resolveJailWorkspace(positional)
+	if err != nil {
+		return err
+	}
+
+	if explicitName == "" {
+		opts.ContainerName = filepath.Base(workspace)
+	} else {
+		opts.ContainerName = explicitName
+	}
+	opts.AdditionalVolumes = append(slices.Clone(opts.AdditionalVolumes), workspace)
 
 	return nil
 }

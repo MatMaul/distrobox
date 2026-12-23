@@ -76,7 +76,7 @@ func NewRootCommand(cfg *config.Values) *cli.Command {
 		switch sub.Name {
 		case "enter", "rm", "stop", "upgrade", "generate-entry": //nolint:goconst // literal shared with parse.go's enter/ephemeral checks
 			sub.ShellComplete = containerNameCompleter(cfg)
-		case "create", "ephemeral":
+		case "create", "create-jail", "ephemeral":
 			sub.ShellComplete = imageCompleter()
 		}
 	}
@@ -152,6 +152,12 @@ func subcommands(cfg *config.Values) []*cli.Command {
 		withContainerManager,
 	)
 
+	createJail := cc.apply(
+		newCreateJailCommand,
+		withSudoGuard,
+		withContainerManager,
+	)
+
 	enter := cc.apply(
 		newEnterCommand,
 		withSudoGuard,
@@ -203,6 +209,7 @@ func subcommands(cfg *config.Values) []*cli.Command {
 	return []*cli.Command{
 		assemble,
 		create,
+		createJail,
 		enter,
 		ephemeral,
 		generateEntry,
@@ -259,6 +266,10 @@ func refuseSudo(commandName string, assembleMode bool) error {
 	if assembleMode {
 		p.Println("Running distrobox %s via SUDO/DOAS is not supported.", commandName)
 		p.Println("Instead, please try using root=true property in the distrobox.ini file.")
+	} else if commandName == "create-jail" { //nolint:goconst // subcommand name
+		p.Println("Running distrobox create-jail via SUDO/DOAS is not supported.")
+		p.Println("Run it as your normal user: jails require a rootless container manager.")
+		p.Println("If you really need root, use 'distrobox create --root' instead.")
 	} else {
 		p.Println("Running distrobox %s via SUDO/DOAS is not supported. Instead, please try running:", commandName)
 		p.Println("  %s", sudoRootSuggestion(commandName))

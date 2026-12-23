@@ -34,7 +34,7 @@ ICONDIR     ?= $(PREFIX)/share/icons/hicolor
 
 ICON_SIZES := 16 22 24 32 36 48 64 72 96 128 256
 
-V1_SUBCOMMANDS := assemble create enter ephemeral generate-entry ls list rm stop upgrade
+V1_SUBCOMMANDS := assemble create create-jail enter ephemeral generate-entry ls list rm stop upgrade
 
 .PHONY: install
 install: build
