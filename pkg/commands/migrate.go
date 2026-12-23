@@ -180,6 +180,12 @@ func (c *MigrateCommand) migrateContainer(
 	// Recover the original creation options from the inspect data
 	createOpts := c.recoverCreateOptions(name, inspectResult, userEnv)
 
+	if createOpts.Jail {
+		if err := ensureJailSupported(ctx, c.containerManager, false, opts.DryRun, createOpts.Devices); err != nil {
+			return fmt.Errorf("cannot migrate jail %s: %w", name, err)
+		}
+	}
+
 	if opts.DryRun {
 		c.printer.Println("[dry-run] Would stop, commit, remove and recreate container '%s' from a temporary committed image (derived from '%s')", name, createOpts.ContainerImage)
 		return nil
@@ -238,6 +244,20 @@ func (c *MigrateCommand) recoverCreateOptions(
 		// so the rebuilt container mounts its helper scripts from the same
 		// host path as a freshly created one.
 		ScriptsDir: c.cfg.ScriptsDir,
+		// Preserve the jail mode so migrating a jail never turns it into a
+		// regular distrobox with host home and host root mounted.
+		Jail:    inspect.Jail,
+		Publish: append([]string(nil), inspect.Publish...),
+	}
+
+	if inspect.Jail {
+		// The label keeps the full requested device specs (including
+		// host:container:permissions and CDI names); inspect.Devices is only
+		// the fallback for older containers without the label.
+		opts.Devices = containermanager.SplitJailDevices(inspect.Labels[containermanager.JailDevicesLabelKey])
+		if len(opts.Devices) == 0 {
+			opts.Devices = append([]string(nil), inspect.Devices...)
+		}
 	}
 
 	// Use the committed image as the container image (set later by caller)
@@ -274,8 +294,11 @@ func (c *MigrateCommand) recoverCreateOptions(
 		case "--home":
 			if i+1 < len(cmd) {
 				home := cmd[i+1]
-				// If the home differs from the user's real home, it's a custom home
-				if home != userEnv.Home {
+				// If the home differs from the user's real home, it's a custom home.
+				// A jail does not mount the host home implicitly, so an explicit
+				// --home equal to the user's home still needs to be preserved when
+				// it is mounted in the container.
+				if home != userEnv.Home || (inspect.Jail && hasMountDestination(inspect.Mounts, home)) {
 					opts.ContainerUserCustomHome = home
 				}
 				i++
@@ -295,6 +318,13 @@ func (c *MigrateCommand) recoverCreateOptions(
 	opts.UnshareNetNS = inspect.NetworkMode != "" && inspect.NetworkMode != hostMode
 	opts.UnshareIPC = inspect.IpcMode != "" && inspect.IpcMode != hostMode
 	opts.UnshareProcess = inspect.PidMode != "" && inspect.PidMode != hostMode
+	if opts.Jail {
+		// A jail isolates these namespaces by default; only an explicit
+		// "host" mode means the jail opted out.
+		opts.UnshareNetNS = inspect.NetworkMode != hostMode
+		opts.UnshareIPC = inspect.IpcMode != hostMode
+		opts.UnshareProcess = inspect.PidMode != hostMode
+	}
 
 	// Recover unshare_groups from inspect (already parsed label)
 	opts.UnshareGroups = inspect.UnshareGroups
@@ -394,15 +424,21 @@ func (c *MigrateCommand) recoverAdditionalVolumes(
 		// Skip the home directory and XDG_RUNTIME_DIR mounts: create
 		// regenerates both from the user environment. Only skip when the mount
 		// actually is one of those paths, so user volumes with identical source
-		// and destination (e.g. /opt:/opt) are kept.
+		// and destination (e.g. /opt:/opt) are kept. A jail does not mount the
+		// host home or XDG runtime dir implicitly, so only skip a jail's
+		// explicitly recovered --home mount.
 		home := userEnv.Home
 		if opts.ContainerUserCustomHome != "" {
 			home = opts.ContainerUserCustomHome
 		}
 		xdgRuntimeDir := filepath.Join("/run", "user", userEnv.UserID)
-		if mount.Source == mount.Destination &&
-			(mount.Destination == home || mount.Destination == xdgRuntimeDir) {
-			continue
+		if mount.Source == mount.Destination {
+			if !opts.Jail && (mount.Destination == home || mount.Destination == xdgRuntimeDir) {
+				continue
+			}
+			if opts.Jail && opts.ContainerUserCustomHome != "" && mount.Destination == home {
+				continue
+			}
 		}
 
 		// Skip mounts sourced from the helper scripts directory. The create
@@ -429,6 +465,18 @@ func (c *MigrateCommand) recoverAdditionalVolumes(
 	}
 
 	return volumes
+}
+
+// hasMountDestination reports whether any mount exposes the given container
+// path.
+func hasMountDestination(mounts []containermanager.MountInfo, destination string) bool {
+	destination = filepath.Clean(destination)
+	for _, mount := range mounts {
+		if filepath.Clean(mount.Destination) == destination {
+			return true
+		}
+	}
+	return false
 }
 
 // isPathWithin reports whether child is parent itself or lives underneath it.

@@ -681,6 +681,106 @@ func TestMigrate_OptionReconstruction_CustomHome(t *testing.T) {
 	}
 }
 
+func TestMigrate_PreservesJailMode(t *testing.T) {
+	migrateCmd, mock, _ := newMigrateTestSetup(t)
+
+	ctx := context.Background()
+	mock.InspectContainerResult = &containermanager.InspectResult{
+		ContainerID:     "abc123",
+		ContainerStatus: "exited",
+		ContainerImage:  "alpine:latest",
+		ContainerHome:   "/home/testuser",
+		NetworkMode:     "private",
+		IpcMode:         "private",
+		PidMode:         "private",
+		Jail:            true,
+		Labels: map[string]string{
+			containermanager.JailLabelKey:        "1",
+			containermanager.JailDevicesLabelKey: "/dev/kvm /dev/dri",
+		},
+		Publish: []string{"8080:80", "127.0.0.1:9090:90/udp"},
+		Env:     []string{"HOME=/home/testuser"},
+		Cmd: []string{
+			"--verbose",
+			"--name", "testuser",
+			"--user", "1000",
+			"--group", "1000",
+			"--home", "/home/testuser",
+			"--init", "0",
+			"--nvidia", "0",
+			"--pre-init-hooks", "",
+			"--additional-packages", "",
+			"--", "",
+		},
+		Mounts: []containermanager.MountInfo{
+			{Source: "/tmp/scripts/distrobox-init", Destination: "/usr/bin/entrypoint"},
+			{Source: "/home/testuser/project", Destination: "/home/testuser/project"},
+		},
+	}
+
+	err := migrateCmd.Execute(ctx, commands.MigrateOptions{
+		ContainerNames: []string{"my-jail"},
+		NonInteractive: true,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if len(mock.Spy.Create) != 1 {
+		t.Fatalf("expected 1 Create call, got %d", len(mock.Spy.Create))
+	}
+	createOpts, _ := mock.Spy.Create[0][0].(containermanager.CreateOptions)
+
+	if !createOpts.Jail {
+		t.Error("expected Jail=true on the recreated container")
+	}
+	if !createOpts.UnshareNetNS || !createOpts.UnshareIPC || !createOpts.UnshareProcess {
+		t.Errorf("expected jail namespaces isolated, got net=%v ipc=%v pid=%v",
+			createOpts.UnshareNetNS, createOpts.UnshareIPC, createOpts.UnshareProcess)
+	}
+	if len(createOpts.Devices) != 2 || createOpts.Devices[0] != "/dev/kvm" || createOpts.Devices[1] != "/dev/dri" {
+		t.Errorf("expected jail devices preserved, got %v", createOpts.Devices)
+	}
+	if len(createOpts.Publish) != 2 || createOpts.Publish[0] != "8080:80" || createOpts.Publish[1] != "127.0.0.1:9090:90/udp" {
+		t.Errorf("expected published ports preserved, got %v", createOpts.Publish)
+	}
+}
+
+func TestMigrate_JailRefusesRootfulManager(t *testing.T) {
+	migrateCmd, mock, _ := newMigrateTestSetup(t)
+	rootless := false
+	mock.IsRootlessResult = &rootless
+
+	mock.InspectContainerResult = &containermanager.InspectResult{
+		ContainerID:     "abc123",
+		ContainerStatus: "exited",
+		ContainerImage:  "alpine:latest",
+		Jail:            true,
+		Labels:          map[string]string{containermanager.JailLabelKey: "1"},
+		Env:             []string{"HOME=/home/testuser"},
+		Cmd: []string{
+			"--verbose", "--name", "testuser", "--user", "1000",
+			"--group", "1000", "--home", "/home/testuser",
+			"--init", "0", "--nvidia", "0", "--pre-init-hooks", "",
+			"--additional-packages", "", "--", "",
+		},
+	}
+
+	err := migrateCmd.Execute(context.Background(), commands.MigrateOptions{
+		ContainerNames: []string{"my-jail"},
+		NonInteractive: true,
+	})
+	if err == nil {
+		t.Fatal("expected error migrating a jail on a rootful manager")
+	}
+	if len(mock.Spy.Create) != 0 {
+		t.Errorf("expected no Create call, got %d", len(mock.Spy.Create))
+	}
+	if len(mock.Spy.Remove) != 0 {
+		t.Errorf("expected no Remove call before the jail check fails, got %d", len(mock.Spy.Remove))
+	}
+}
+
 func TestMigrate_NoContainerSpecified(t *testing.T) {
 	migrateCmd, _, _ := newMigrateTestSetup(t)
 
