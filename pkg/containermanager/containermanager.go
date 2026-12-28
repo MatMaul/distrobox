@@ -197,6 +197,14 @@ type EnterOptions struct {
 	NoWorkDir       bool
 	CleanPath       bool
 	Verbose         bool
+	// Stream keeps stdio clean for a protocol running over stdio: no TTY is
+	// allocated, stdio is attached to the command, and container startup
+	// output is written to stderr rather than stdout.
+	//
+	// Callers must supply progress and printer backed by stderr (or otherwise
+	// kept off stdout): startup output is written through them, so a
+	// stdout-backed writer would corrupt the streamed protocol.
+	Stream bool
 	// WorkDir overrides the container working directory when non-empty.
 	WorkDir string
 }

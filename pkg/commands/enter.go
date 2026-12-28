@@ -39,6 +39,7 @@ type EnterOptions struct {
 	Verbose         bool
 	CleanPath       bool
 	NoWorkDir       bool
+	Stream          bool
 	WorkDir         string
 }
 
@@ -73,6 +74,7 @@ func (c *EnterCommand) Execute(ctx context.Context, opts EnterOptions) (*EnterRe
 		Verbose:         opts.Verbose,
 		CleanPath:       opts.CleanPath,
 		NoWorkDir:       opts.NoWorkDir,
+		Stream:          opts.Stream,
 		WorkDir:         opts.WorkDir,
 	}
 

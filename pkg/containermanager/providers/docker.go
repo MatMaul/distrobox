@@ -626,6 +626,9 @@ func (d *Docker) run(ctx context.Context, args []string, opts runOptions) (strin
 	cmd := exec.CommandContext(cmdCtx, command, args...)
 
 	if opts.Interactive {
+		// Pass the host's *os.File descriptors directly so exec inherits the
+		// fds without Go-side copies or buffering. This matters for stdio
+		// protocols.
 		cmd.Stdout = os.Stdout
 		cmd.Stdin = os.Stdin
 		cmd.Stderr = os.Stderr
@@ -665,12 +668,13 @@ func (d *Docker) Enter(
 ) error {
 	userEnv := userenv.LoadUserEnvironment(ctx)
 	user := userEnv.User
+	noTTY := options.NoTTY || options.Stream
 
 	command, config, err := d.generateEnterCommand(
 		ctx,
 		options.ContainerName,
 		options.AdditionalFlags,
-		options.NoTTY,
+		noTTY,
 		options.NoWorkDir,
 		options.CleanPath,
 		options.Verbose,
@@ -681,7 +685,7 @@ func (d *Docker) Enter(
 		return fmt.Errorf("err: %w", err)
 	}
 
-	commandArgs := containermanager.BuildCommandArgs(options.CustomCommand, user, options.NoTTY, config.UnshareGroups)
+	commandArgs := containermanager.BuildCommandArgs(options.CustomCommand, user, noTTY, config.UnshareGroups)
 
 	if options.DryRun {
 		command = append(command, commandArgs...)
@@ -695,16 +699,23 @@ func (d *Docker) Enter(
 	if err != nil || inspectResult.ContainerStatus != containermanager.RunningStatus {
 		logTimestamp := containermanager.TimestampNow()
 
-		if err := d.startContainer(ctx, options.ContainerName, progress); err != nil {
+		if err := d.startContainer(ctx, options.ContainerName, progress, options.Stream); err != nil {
 			return err
 		}
 
 		// Monitor logs for setup completion
-		if err := d.waitForSetup(ctx, options.ContainerName, logTimestamp, progress, printer); err != nil {
+		if err := d.waitForSetup(ctx, options.ContainerName, logTimestamp, progress, printer, options.Stream); err != nil {
 			return err
 		}
 
 		progress.Finalize("Container Setup Complete!")
+	}
+
+	if options.Stream {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return replaceWithEngine(d.root, d.sudoCommand, "docker", append(command, commandArgs...))
 	}
 
 	if _, err := d.run(ctx, append(command, commandArgs...), runOptions{Interactive: true}); err != nil {
@@ -1039,9 +1050,21 @@ func (d *Docker) generateEnterCommand(
 	return cmd, containerConfig, nil
 }
 
-func (d *Docker) startContainer(ctx context.Context, containerName string, progress *ui.Progress) error {
+func (d *Docker) startContainer(
+	ctx context.Context,
+	containerName string,
+	progress *ui.Progress,
+	stream bool,
+) error {
+	// In stream mode keep the container's stdin/stdout out of the protocol:
+	// capture the start output, route it to stderr, and let context
+	// cancellation end it.
+	runOpts := runOptions{Interactive: true}
+	if stream {
+		runOpts = runOptions{TailLogs: true}
+	}
 	// Start the container
-	_, err := d.run(ctx, []string{"start", containerName}, runOptions{Interactive: true})
+	_, err := d.run(ctx, []string{"start", containerName}, runOpts)
 	if err != nil {
 		return fmt.Errorf("failed to start container: %w", err)
 	}
@@ -1080,6 +1103,7 @@ func (d *Docker) waitForSetup(
 	since string,
 	progress *ui.Progress,
 	printer *ui.Printer,
+	stream bool,
 ) error {
 	for {
 		if err := ctx.Err(); err != nil {
@@ -1135,6 +1159,13 @@ func (d *Docker) waitForSetup(
 
 			case strings.HasPrefix(line, "container_setup_done"):
 				return nil
+
+			default:
+				// Normal enter only shows setup progress; stream mode surfaces raw
+				// container startup output on stderr.
+				if stream && line != "" {
+					printer.Print("%s\n", line)
+				}
 			}
 		}
 
