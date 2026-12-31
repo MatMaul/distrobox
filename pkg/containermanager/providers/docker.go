@@ -599,6 +599,7 @@ func (d *Docker) Enter(
 		options.CleanPath,
 		options.Verbose,
 		options.DryRun,
+		options.WorkDir,
 	)
 	if err != nil {
 		return fmt.Errorf("err: %w", err)
@@ -848,6 +849,7 @@ func (d *Docker) generateEnterCommand(
 	cleanPath bool,
 	verbose bool,
 	dryRun bool,
+	workDir string,
 ) ([]string, *containermanager.InspectResult, error) {
 	cmd := []string{}
 
@@ -886,9 +888,12 @@ func (d *Docker) generateEnterCommand(
 	}
 
 	// Working directory
-	workdir, err := containermanager.GetWorkDir(containerConfig.ContainerHome, noWorkDir)
-	if err != nil {
-		return nil, nil, fmt.Errorf("error getting the workdir: %w", err)
+	workdir := workDir
+	if workdir == "" {
+		workdir, err = containermanager.GetWorkDir(containerConfig.ContainerHome, noWorkDir)
+		if err != nil {
+			return nil, nil, fmt.Errorf("error getting the workdir: %w", err)
+		}
 	}
 
 	cmd = append(cmd, fmt.Sprintf("--workdir=%s", workdir))

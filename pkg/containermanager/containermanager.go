@@ -164,6 +164,8 @@ type EnterOptions struct {
 	NoWorkDir       bool
 	CleanPath       bool
 	Verbose         bool
+	// WorkDir overrides the container working directory when non-empty.
+	WorkDir string
 }
 
 type RmOptions struct {
