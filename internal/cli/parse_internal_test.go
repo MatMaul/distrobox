@@ -110,6 +110,31 @@ func TestPrepareArgs(t *testing.T) {
 			want: []string{"distrobox", "enter", "suse", "--generate-shell-completion"},
 		},
 		{
+			name: "exec implicit command",
+			in:   []string{"distrobox", "exec", "suse", "echo", "ciao"},
+			want: []string{"distrobox", "exec", "suse", "--", "echo", "ciao"},
+		},
+		{
+			name: "exec --name then command with short flag",
+			in:   []string{"distrobox", "exec", "--name", "suse", "bash", "-c", "echo"},
+			want: []string{"distrobox", "exec", "--name", "suse", "--", "bash", "-c", "echo"},
+		},
+		{
+			name: "exec flags after name are consumed",
+			in:   []string{"distrobox", "exec", "suse", "--tty", "--", "bash"},
+			want: []string{"distrobox", "exec", "suse", "--tty", "--", "bash"},
+		},
+		{
+			name: "exec --workdir value is skipped",
+			in:   []string{"distrobox", "exec", "suse", "--workdir", "/work", "pwd"},
+			want: []string{"distrobox", "exec", "suse", "--workdir", "/work", "--", "pwd"},
+		},
+		{
+			name: "exec does not treat -e as a marker",
+			in:   []string{"distrobox", "exec", "suse", "-e"},
+			want: []string{"distrobox", "exec", "suse", "-e"},
+		},
+		{
 			name: "ephemeral implicit command (no positional name)",
 			in:   []string{"distrobox", "ephemeral", "--image", "alpine", "cat", "/etc/os-release"},
 			want: []string{"distrobox", "ephemeral", "--image", "alpine", "--", "cat", "/etc/os-release"},

@@ -61,6 +61,7 @@ graphical apps (X11/Wayland), and audio.
     - [distrobox-assemble](usage/distrobox-assemble.md)
     - [distrobox-create](usage/distrobox-create.md)
     - [distrobox-enter](usage/distrobox-enter.md)
+    - [distrobox-exec](usage/distrobox-exec.md)
     - [distrobox-ephemeral](usage/distrobox-ephemeral.md)
     - [distrobox-generate-entry](usage/distrobox-generate-entry.md)
     - [distrobox-list](usage/distrobox-list.md)
@@ -163,6 +164,7 @@ All the props go to them as they had the great idea to implement this stuff.
 - `distrobox assemble` – create and destroy containers based on a config file
 - `distrobox create` – create a container
 - `distrobox enter` – enter a container
+- `distrobox exec` – execute a one-shot command in an existing container
 - `distrobox ephemeral` – create a temporary container, destroy it when exiting the shell
 - `distrobox list` (alias: `ls`) – list containers created with distrobox
 - `distrobox rm` – delete a container created with distrobox

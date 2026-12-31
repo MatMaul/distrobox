@@ -660,6 +660,42 @@ func (d *Docker) run(ctx context.Context, args []string, opts runOptions) (strin
 	return stdout.String(), nil
 }
 
+func (d *Docker) Exec(
+	ctx context.Context,
+	options containermanager.ExecOptions,
+	progress *ui.Progress,
+	printer *ui.Printer,
+) error {
+	command, dryRun, err := prepareExecCommand(
+		ctx,
+		d,
+		execCommandOptions{
+			containerName:   options.ContainerName,
+			additionalFlags: options.AdditionalFlags,
+			customCommand:   options.CustomCommand,
+			noTTY:           !options.TTY,
+			forceTTY:        options.TTY,
+			noWorkDir:       options.NoWorkDir,
+			cleanPath:       options.CleanPath,
+			verbose:         options.Verbose,
+			dryRun:          options.DryRun,
+			workDir:         options.WorkDir,
+			stream:          true,
+			noStart:         options.NoStart,
+		},
+		progress,
+		printer,
+	)
+	if err != nil || dryRun {
+		return err
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return replaceWithEngine(d.root, d.sudoCommand, "docker", command)
+}
+
 func (d *Docker) Enter(
 	ctx context.Context,
 	options containermanager.EnterOptions,
@@ -958,9 +994,10 @@ func (d *Docker) generateExecCommand(
 		cmd = append(cmd, fmt.Sprintf("--user=%s", username))
 	}
 
-	// TTY allocation — auto-detect headless mode like the shell version:
-	// if stdin or stdout is not a terminal, skip --tty.
-	if !opts.noTTY && containermanager.IsTTY() {
+	// TTY allocation: enter auto-detects headless mode like the shell version
+	// and skips --tty when stdin or stdout is not a terminal. An explicit TTY
+	// request (forceTTY) allocates one regardless.
+	if !opts.noTTY && (opts.forceTTY || containermanager.IsTTY()) {
 		cmd = append(cmd, "--tty")
 	}
 

@@ -32,6 +32,7 @@ type ContainerManagerSpy struct {
 	Name                  [][]any
 	CloneAsRoot           [][]any
 	Enter                 [][]any
+	Exec                  [][]any
 	ListContainers        [][]any
 	Create                [][]any
 	Remove                [][]any
@@ -108,6 +109,11 @@ func (m *MockContainerManager) CloneAsRoot() containermanager.ContainerManager {
 
 func (m *MockContainerManager) Enter(_ context.Context, options containermanager.EnterOptions, progress *ui.Progress, printer *ui.Printer) error {
 	m.Spy.Enter = append(m.Spy.Enter, []any{options, progress, printer})
+	return nil
+}
+
+func (m *MockContainerManager) Exec(_ context.Context, options containermanager.ExecOptions, progress *ui.Progress, printer *ui.Printer) error {
+	m.Spy.Exec = append(m.Spy.Exec, []any{options, progress, printer})
 	return nil
 }
 

@@ -110,6 +110,9 @@ func (s *listSpy) CloneAsRoot() containermanager.ContainerManager { return s }
 func (s *listSpy) Enter(_ context.Context, _ containermanager.EnterOptions, _ *ui.Progress, _ *ui.Printer) error {
 	panic("not used")
 }
+func (s *listSpy) Exec(_ context.Context, _ containermanager.ExecOptions, _ *ui.Progress, _ *ui.Printer) error {
+	panic("not used")
+}
 func (s *listSpy) Create(_ context.Context, _ containermanager.CreateOptions) error {
 	panic("not used")
 }

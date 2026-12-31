@@ -74,7 +74,7 @@ func NewRootCommand(cfg *config.Values) *cli.Command {
 	for _, sub := range subs {
 		installShellCompleteRecursively(sub)
 		switch sub.Name {
-		case "enter", "rm", "stop", "upgrade", "generate-entry": //nolint:goconst // literal shared with parse.go's enter/ephemeral checks
+		case "enter", "exec", "rm", "stop", "upgrade", "generate-entry": //nolint:goconst // literal shared with parse.go's enter/exec/ephemeral checks
 			sub.ShellComplete = containerNameCompleter(cfg)
 		case "create", "ephemeral":
 			sub.ShellComplete = imageCompleter()
@@ -159,6 +159,13 @@ func subcommands(cfg *config.Values) []*cli.Command {
 		withContainerManager,
 	)
 
+	execCommand := cc.apply(
+		newExecCommand,
+		withSudoGuard,
+		withRoot,
+		withContainerManager,
+	)
+
 	assemble := cc.apply(
 		newAssembleCommand,
 		withAssembleSudoGuard,
@@ -205,6 +212,7 @@ func subcommands(cfg *config.Values) []*cli.Command {
 		create,
 		enter,
 		ephemeral,
+		execCommand,
 		generateEntry,
 		list,
 		migrate,

@@ -209,6 +209,27 @@ type EnterOptions struct {
 	WorkDir string
 }
 
+// ExecOptions controls execution of a one-shot command inside an existing
+// container. Unlike EnterOptions, exec always runs the provided command,
+// never falls back to a login shell, and replaces the current process with
+// the container engine so stdio, signals and exit status pass through.
+type ExecOptions struct {
+	ContainerName   string
+	AdditionalFlags string
+	CustomCommand   []string
+	DryRun          bool
+	// TTY requests a pseudo-TTY for the command. Exec defaults to no TTY so
+	// stdout stays clean for scripts and stdio protocols.
+	TTY bool
+	// NoStart fails instead of starting a stopped container.
+	NoStart   bool
+	NoWorkDir bool
+	CleanPath bool
+	Verbose   bool
+	// WorkDir overrides the container working directory when non-empty.
+	WorkDir string
+}
+
 type RmOptions struct {
 	Force         bool
 	RemoveHome    bool
@@ -271,6 +292,7 @@ type ContainerManager interface {
 	// mode. The original instance is not modified.
 	CloneAsRoot() ContainerManager
 	Enter(ctx context.Context, options EnterOptions, progress *ui.Progress, printer *ui.Printer) error
+	Exec(ctx context.Context, options ExecOptions, progress *ui.Progress, printer *ui.Printer) error
 	ListContainers(ctx context.Context) ([]Container, error)
 	Create(ctx context.Context, opts CreateOptions) error
 	Remove(ctx context.Context, containerName string, opts RmOptions) error

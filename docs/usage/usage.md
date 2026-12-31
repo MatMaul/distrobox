@@ -4,6 +4,7 @@
     - [distrobox-assemble](distrobox-assemble.md)
     - [distrobox-create](distrobox-create.md)
     - [distrobox-enter](distrobox-enter.md)
+    - [distrobox-exec](distrobox-exec.md)
     - [distrobox-ephemeral](distrobox-ephemeral.md)
     - [distrobox-list](distrobox-list.md)
     - [distrobox-rm](distrobox-rm.md)

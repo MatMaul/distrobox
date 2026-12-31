@@ -24,6 +24,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -776,6 +777,192 @@ func TestPodmanEnterPropagatesExecError(t *testing.T) {
 	assert.ErrorContains(t, err, "exit status 7")
 }
 
+func TestPodmanExecRunningReplacesProcess(t *testing.T) {
+	installFakePodmanRuntime(t)
+	t.Setenv("FAKE_INSPECT_STDOUT", podmanFakeInspectJSON("running"))
+
+	origExecve := execve
+	t.Cleanup(func() { execve = origExecve })
+
+	var gotPath string
+	var gotArgv []string
+	execve = func(path string, argv []string, _ []string) error {
+		gotPath = path
+		gotArgv = argv
+		return nil
+	}
+
+	err := NewPodman(false, "sudo", false, false).Exec(
+		t.Context(),
+		containermanager.ExecOptions{
+			ContainerName: "box",
+			CustomCommand: []string{"echo", "hi"},
+			NoWorkDir:     true,
+		},
+		ui.NewDevNullProgress(),
+		ui.NewPrinter(io.Discard, false),
+	)
+	require.NoError(t, err)
+
+	assert.Equal(t, "podman", filepath.Base(gotPath))
+	require.GreaterOrEqual(t, len(gotArgv), 3)
+	assert.Equal(t, []string{"box", "echo", "hi"}, gotArgv[len(gotArgv)-3:])
+	assert.NotContains(t, gotArgv, "--tty")
+}
+
+func TestPodmanExecExplicitTTYAllocatesWhenHeadless(t *testing.T) {
+	installFakePodmanRuntime(t)
+	forceNonTTY(t)
+	t.Setenv("FAKE_INSPECT_STDOUT", podmanFakeInspectJSON("running"))
+
+	origExecve := execve
+	t.Cleanup(func() { execve = origExecve })
+
+	var gotArgv []string
+	execve = func(_ string, argv []string, _ []string) error {
+		gotArgv = argv
+		return nil
+	}
+
+	err := NewPodman(false, "sudo", false, false).Exec(
+		t.Context(),
+		containermanager.ExecOptions{
+			ContainerName: "box",
+			CustomCommand: []string{"echo", "hi"},
+			TTY:           true,
+			NoWorkDir:     true,
+		},
+		ui.NewDevNullProgress(),
+		ui.NewPrinter(io.Discard, false),
+	)
+	require.NoError(t, err)
+	assert.Contains(t, gotArgv, "--tty")
+}
+
+func TestPodmanExecInfersWorkDirFromHostCwd(t *testing.T) {
+	installFakePodmanRuntime(t)
+
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	coveredMounts := `[{"Type":"bind","Source":` + strconv.Quote(cwd) + `,"Destination":"/mapped"}]`
+
+	tests := []struct {
+		name        string
+		mounts      string
+		noWorkDir   bool
+		wantWorkDir string
+	}{
+		{
+			name:        "covered by bind mount",
+			mounts:      coveredMounts,
+			wantWorkDir: "/mapped",
+		},
+		{
+			name:        "uncovered falls back to container home",
+			mounts:      `[{"Type":"bind","Source":"/definitely/not/the/cwd","Destination":"/home/testuser"}]`,
+			wantWorkDir: "/home/testuser",
+		},
+		{
+			name:        "no-workdir forces container home",
+			mounts:      coveredMounts,
+			noWorkDir:   true,
+			wantWorkDir: "/home/testuser",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("FAKE_INSPECT_STDOUT",
+				`[{"Id":"container-id","State":{"Status":"running"},"Config":{"Labels":{"distrobox.unshare_groups":"0"},"Env":["HOME=/home/testuser","PATH=/usr/bin:/bin"]},"Mounts":`+tc.mounts+`}]`)
+
+			origExecve := execve
+			t.Cleanup(func() { execve = origExecve })
+
+			var gotArgv []string
+			execve = func(_ string, argv []string, _ []string) error {
+				gotArgv = argv
+				return nil
+			}
+
+			err := NewPodman(false, "sudo", false, false).Exec(
+				t.Context(),
+				containermanager.ExecOptions{
+					ContainerName: "box",
+					CustomCommand: []string{"pwd"},
+					NoWorkDir:     tc.noWorkDir,
+				},
+				ui.NewDevNullProgress(),
+				ui.NewPrinter(io.Discard, false),
+			)
+			require.NoError(t, err)
+			assert.Contains(t, gotArgv, "--workdir="+tc.wantWorkDir)
+			assert.Contains(t, gotArgv, "--env=PWD="+tc.wantWorkDir)
+		})
+	}
+}
+
+func TestPodmanExecNoStartRejectsStoppedContainer(t *testing.T) {
+	installFakePodmanRuntime(t)
+	t.Setenv("FAKE_INSPECT_STDOUT", podmanFakeInspectJSON("exited"))
+
+	origExecve := execve
+	t.Cleanup(func() { execve = origExecve })
+
+	execCalled := false
+	execve = func(_ string, _ []string, _ []string) error {
+		execCalled = true
+		return nil
+	}
+
+	err := NewPodman(false, "sudo", false, false).Exec(
+		t.Context(),
+		containermanager.ExecOptions{
+			ContainerName: "box",
+			CustomCommand: []string{"true"},
+			NoStart:       true,
+			NoWorkDir:     true,
+		},
+		ui.NewDevNullProgress(),
+		ui.NewPrinter(io.Discard, false),
+	)
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "not running")
+	assert.False(t, execCalled)
+}
+
+func TestPodmanExecStartsStoppedContainer(t *testing.T) {
+	installFakePodmanRuntime(t)
+	stateFile := filepath.Join(t.TempDir(), "inspect-state")
+	t.Setenv("FAKE_STATE_FILE", stateFile)
+	t.Setenv("FAKE_INSPECT_STDOUT", podmanFakeInspectJSON("exited"))
+	t.Setenv("FAKE_STARTED_INSPECT_STDOUT", podmanFakeInspectJSON("running"))
+	t.Setenv("FAKE_LOGS_STDOUT", "raw startup output\ncontainer_setup_done\n")
+
+	origExecve := execve
+	t.Cleanup(func() { execve = origExecve })
+
+	execCalled := false
+	execve = func(_ string, _ []string, _ []string) error {
+		execCalled = true
+		return nil
+	}
+
+	var printerOut bytes.Buffer
+	err := NewPodman(false, "sudo", false, false).Exec(
+		t.Context(),
+		containermanager.ExecOptions{
+			ContainerName: "box",
+			CustomCommand: []string{"true"},
+			NoWorkDir:     true,
+		},
+		ui.NewDevNullProgress(),
+		ui.NewPrinter(&printerOut, false),
+	)
+	require.NoError(t, err)
+	assert.True(t, execCalled)
+	assert.Contains(t, printerOut.String(), "raw startup output")
+}
+
 func installFakePodmanRuntime(t *testing.T) {
 	t.Helper()
 
@@ -785,6 +972,9 @@ func installFakePodmanRuntime(t *testing.T) {
 	const script = `#!/bin/sh
 cmd="$1"
 shift
+if [ -n "${FAKE_STATE_FILE:-}" ] && [ -f "$FAKE_STATE_FILE" ]; then
+  FAKE_INSPECT_STDOUT="$(cat "$FAKE_STATE_FILE")"
+fi
 case "$cmd" in
   inspect)
     if [ -n "$FAKE_INSPECT_STDOUT" ]; then
@@ -793,6 +983,9 @@ case "$cmd" in
     exit "${FAKE_INSPECT_EXIT:-0}"
     ;;
   start)
+    if [ -n "${FAKE_STATE_FILE:-}" ] && [ -n "${FAKE_STARTED_INSPECT_STDOUT:-}" ]; then
+      printf "%s" "$FAKE_STARTED_INSPECT_STDOUT" > "$FAKE_STATE_FILE"
+    fi
     if [ -n "$FAKE_START_STDERR" ]; then
       printf "%s" "$FAKE_START_STDERR" >&2
     fi

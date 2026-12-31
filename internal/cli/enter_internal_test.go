@@ -46,6 +46,7 @@ import (
 type spyContainerManager struct {
 	mu           sync.Mutex
 	calls        []containermanager.EnterOptions
+	execCalls    []containermanager.ExecOptions
 	existsResult bool
 }
 
@@ -53,6 +54,13 @@ func (s *spyContainerManager) Enter(_ context.Context, opts containermanager.Ent
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls = append(s.calls, opts)
+	return nil
+}
+
+func (s *spyContainerManager) Exec(_ context.Context, opts containermanager.ExecOptions, _ *ui.Progress, _ *ui.Printer) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.execCalls = append(s.execCalls, opts)
 	return nil
 }
 

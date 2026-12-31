@@ -42,13 +42,19 @@ type execCommandOptions struct {
 	containerName   string
 	additionalFlags string
 	customCommand   []string
-	noTTY           bool
-	noWorkDir       bool
-	cleanPath       bool
-	verbose         bool
-	dryRun          bool
-	workDir         string
-	stream          bool
+	// noTTY suppresses TTY allocation (and the pty wrapper for unshared
+	// groups). forceTTY requests one even when stdio is not a terminal;
+	// otherwise TTY allocation follows IsTTY().
+	noTTY     bool
+	forceTTY  bool
+	noWorkDir bool
+	cleanPath bool
+	verbose   bool
+	dryRun    bool
+	workDir   string
+	stream    bool
+	// noStart fails instead of starting a stopped container.
+	noStart bool
 }
 
 // execCommandBackend is the provider-specific part of preparing an exec
@@ -97,6 +103,13 @@ func prepareExecCommand(
 	}
 
 	if config.ContainerStatus != containermanager.RunningStatus {
+		if opts.noStart {
+			return nil, false, fmt.Errorf(
+				"container %q is not running; start it with 'distrobox enter %s' or omit --no-start",
+				opts.containerName,
+				opts.containerName,
+			)
+		}
 		logTimestamp := containermanager.TimestampNow()
 		if err := backend.startContainer(ctx, opts.containerName, progress, opts.stream); err != nil {
 			return nil, false, err

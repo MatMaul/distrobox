@@ -173,6 +173,20 @@ if fout="$(dbx create --yes --no-entry --image "${IMAGE}" --name "${fbox}" \
 	eq 'enter --no-workdir starts in $HOME' \
 		"$(dbx enter --name "${fbox}" --no-workdir -- pwd < /dev/null 2> /dev/null | tr -d '\r\000\n')" "${HOME}"
 	contains "enter --dry-run prints the engine command" "$(dbx enter --name "${fbox}" --dry-run -- true < /dev/null 2>&1)" "${CM}.*exec"
+	eq "exec runs a command and keeps stdout clean" \
+		"$(dbx exec "${fbox}" -- sh -c 'printf exec-ok' < /dev/null 2> /dev/null | tr -d '\r\000\n')" "exec-ok"
+	contains "exec --dry-run prints the engine command" \
+		"$(dbx exec --name "${fbox}" --dry-run -- true < /dev/null 2>&1)" "${CM}.*exec"
+	contains "exec --tty --dry-run allocates a tty when piped" \
+		"$(dbx exec --name "${fbox}" --tty --dry-run -- true < /dev/null 2>&1)" "--tty"
+	dbx stop --yes "${fbox}" < /dev/null > /dev/null 2>&1 || true
+	if dbx exec --name "${fbox}" --no-start -- true < /dev/null > /dev/null 2>&1; then
+		fail "exec --no-start refuses a stopped box" "command succeeded"
+	else
+		pass "exec --no-start refuses a stopped box"
+	fi
+	eq "exec starts a stopped box and keeps stdout clean" \
+		"$(dbx exec --name "${fbox}" -- sh -c 'printf exec-restarted' < /dev/null 2> /dev/null | tr -d '\r\000\n')" "exec-restarted"
 else
 	fail "create with a flag bundle" "${fout}"
 fi

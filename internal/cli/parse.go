@@ -25,11 +25,11 @@ import (
 	"github.com/urfave/cli/v3"
 )
 
-// PrepareArgs lets `enter` and `ephemeral` accept distrobox flags after the
-// container name, like the bash distrobox-enter (which only starts the command
-// at -e/--exec/--). urfave's StopOnNthArg can't express this: it stops at the
-// first positional and can't tell the name from the command. So we find the
-// command ourselves and splice a bare "--" in front of it, then let urfave
+// PrepareArgs lets `enter`, `exec` and `ephemeral` accept distrobox flags after
+// the container name, like the bash distrobox-enter (which only starts the
+// command at -e/--exec/--). urfave's StopOnNthArg can't express this: it stops
+// at the first positional and can't tell the name from the command. So we find
+// the command ourselves and splice a bare "--" in front of it, then let urfave
 // parse the rest. It runs at the entrypoint because urfave has no pre-parse hook.
 func PrepareArgs(root *cli.Command, args []string) []string {
 	if len(args) < 2 {
@@ -57,22 +57,25 @@ func PrepareArgs(root *cli.Command, args []string) []string {
 	}
 
 	sub := root.Command(args[i])
-	if sub == nil || (sub.Name != "enter" && sub.Name != "ephemeral") { //nolint:goconst // literal shared with root.go's completer switch
+	if sub == nil || (sub.Name != "enter" && sub.Name != "exec" && sub.Name != "ephemeral") { //nolint:goconst // literal shared with root.go's completer switch
 		return args
 	}
 
 	// Scan with the sub-command's flags plus the inherited globals (--verbose).
 	flags := append(append([]cli.Flag{}, sub.Flags...), root.Flags...)
 
-	// enter takes the first bare token as the name, unless one is already
-	// supplied via --name's default (DBX_CONTAINER_NAME/config). ephemeral has
-	// no positional name, so its first bare token is already the command.
+	// enter and exec take the first bare token as the name, unless one is
+	// already supplied via --name's default (DBX_CONTAINER_NAME/config).
+	// ephemeral has no positional name, so its first bare token is already the
+	// command.
 	nameSeen := true
-	if sub.Name == "enter" {
+	if sub.Name == "enter" || sub.Name == "exec" {
 		nameSeen = nameFlagDefault(sub.Flags) != ""
 	}
 
-	tail, help := splitExecCommand(flags, args[i+1:], nameSeen)
+	// `exec` has no -e/--exec marker flag: everything at the command position
+	// is the user's command verbatim.
+	tail, help := splitExecCommand(flags, args[i+1:], nameSeen, sub.Name != "exec")
 
 	out := append([]string{}, args[:i+1]...)
 	if help {
@@ -89,8 +92,9 @@ func PrepareArgs(root *cli.Command, args []string) []string {
 // which is left for urfave to reject.
 //
 // nameSeen is true when a name is already set without a positional (ephemeral,
-// or enter with DBX_CONTAINER_NAME), so the first bare token is the command.
-func splitExecCommand(flags []cli.Flag, args []string, nameSeen bool) ([]string, bool) {
+// or enter/exec with DBX_CONTAINER_NAME), so the first bare token is the
+// command. allowExecMarker is false for exec, which has no -e/--exec flag.
+func splitExecCommand(flags []cli.Flag, args []string, nameSeen bool, allowExecMarker bool) ([]string, bool) {
 	arity := flagArity(flags)
 	for i := 0; i < len(args); {
 		arg := args[i]
@@ -98,7 +102,7 @@ func splitExecCommand(flags []cli.Flag, args []string, nameSeen bool) ([]string,
 		case arg == "--": // urfave already isolates the command here
 			return args, false
 
-		case isExecMarker(arg):
+		case allowExecMarker && isExecMarker(arg):
 			// -e/--exec open the command, but before the name they are a
 			// harmless no-op flag that urfave consumes.
 			if nameSeen {

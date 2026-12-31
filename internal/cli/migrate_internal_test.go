@@ -51,6 +51,9 @@ func (s *migrateSpyContainerManager) CloneAsRoot() containermanager.ContainerMan
 func (s *migrateSpyContainerManager) Enter(_ context.Context, _ containermanager.EnterOptions, _ *ui.Progress, _ *ui.Printer) error {
 	return nil
 }
+func (s *migrateSpyContainerManager) Exec(_ context.Context, _ containermanager.ExecOptions, _ *ui.Progress, _ *ui.Printer) error {
+	return nil
+}
 func (s *migrateSpyContainerManager) ListContainers(_ context.Context) ([]containermanager.Container, error) {
 	return nil, nil
 }
