@@ -612,8 +612,8 @@ func TestDockerInspectContainer(t *testing.T) {
 					"distrobox.version":        "2.0.0",
 				},
 				Mounts: []containermanager.MountInfo{
-					{Source: "/home/user/.local/share/distrobox/v2/distrobox-init", Destination: "/usr/bin/entrypoint", Options: "ro,z"},
-					{Source: "/home/user", Destination: "/home/user", Options: "rw"},
+					{Source: "/home/user/.local/share/distrobox/v2/distrobox-init", Destination: "/usr/bin/entrypoint", Options: "ro,z", Type: "bind"},
+					{Source: "/home/user", Destination: "/home/user", Options: "rw", Type: "bind"},
 				},
 			},
 		},
@@ -634,7 +634,7 @@ func TestDockerInspectContainer(t *testing.T) {
 				Env:             []string{"HOME=/root", "PATH=/usr/sbin:/usr/bin"},
 				Labels:          map[string]string{"distrobox": "1"},
 				Mounts: []containermanager.MountInfo{
-					{Source: "/root", Destination: "/root", Options: "rbind,rw"},
+					{Source: "/root", Destination: "/root", Options: "rbind,rw", Type: "bind"},
 				},
 			},
 		},

@@ -29,6 +29,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -115,6 +116,9 @@ type inspectOutput struct {
 		Labels map[string]string `json:"Labels"`
 		Env    []string          `json:"Env"`
 		Cmd    []string          `json:"Cmd"`
+		// CreateCommand is the container manager's record of the command that
+		// created the container. Podman exposes it; Docker does not.
+		CreateCommand []string `json:"CreateCommand"`
 	} `json:"Config"`
 	ImageName string   `json:"ImageName"`
 	Args      []string `json:"Args"`
@@ -129,6 +133,14 @@ type inspectOutput struct {
 		NetworkMode string `json:"NetworkMode"`
 		IpcMode     string `json:"IpcMode"`
 		PidMode     string `json:"PidMode"`
+		Devices     []struct {
+			PathOnHost      string `json:"PathOnHost"`
+			PathInContainer string `json:"PathInContainer"`
+		} `json:"Devices"`
+		PortBindings map[string][]struct {
+			HostIP   string `json:"HostIp"`
+			HostPort string `json:"HostPort"`
+		} `json:"PortBindings"`
 	} `json:"HostConfig"`
 }
 
@@ -774,6 +786,24 @@ func (d *Docker) InspectContainer(ctx context.Context, containerName string) (*c
 	// Docker exposes the entrypoint command (distrobox-init args) as Config.Cmd.
 	config.Cmd = inspect.Config.Cmd
 
+	for _, device := range inspect.HostConfig.Devices {
+		path := device.PathOnHost
+		if path == "" {
+			path = device.PathInContainer
+		}
+		if path != "" {
+			config.Devices = append(config.Devices, path)
+		}
+	}
+	if len(config.Devices) == 0 {
+		config.Devices = devicesFromCreateCommand(inspect.Config.CreateCommand)
+	}
+
+	config.Publish = publishFromCreateCommand(inspect.Config.CreateCommand)
+	if len(config.Publish) == 0 {
+		config.Publish = publishFromPortBindings(inspect.HostConfig.PortBindings)
+	}
+
 	// Populate mount info
 	config.Mounts = make([]containermanager.MountInfo, 0, len(inspect.Mounts))
 	for _, m := range inspect.Mounts {
@@ -786,6 +816,7 @@ func (d *Docker) InspectContainer(ctx context.Context, containerName string) (*c
 			Source:      m.Source,
 			Destination: m.Destination,
 			Options:     mountOptions,
+			Type:        m.Type,
 		})
 	}
 
@@ -797,6 +828,7 @@ func (d *Docker) InspectContainer(ctx context.Context, containerName string) (*c
 	// Expose the full label set so callers (e.g. migrate) can read
 	// distrobox.version and other distrobox-managed labels.
 	config.Labels = inspect.Config.Labels
+	config.CreateCommand = inspect.Config.CreateCommand
 
 	// Extract HOME and PATH from container env
 	for _, env := range inspect.Config.Env {

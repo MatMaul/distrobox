@@ -96,6 +96,11 @@ type InspectResult struct {
 	ContainerImage string
 	// Mounts are the bind mounts applied to the container
 	Mounts []MountInfo
+	// Devices are the host devices exposed to the container (e.g. "/dev/kvm").
+	Devices []string
+	// Publish are the published port specs (e.g. "8080:80") recovered from the
+	// container's inspect data.
+	Publish []string
 	// NetworkMode is the container's network mode (e.g., "host")
 	NetworkMode string
 	// IpcMode is the container's IPC mode (e.g., "host")
@@ -110,6 +115,10 @@ type InspectResult struct {
 	Env []string
 	// Labels is the full set of container labels, as key/value pairs.
 	Labels map[string]string
+	// CreateCommand is the container manager's own record of the command that
+	// created the container, including the engine binary. Podman keeps it;
+	// Docker does not expose it, so it is empty there.
+	CreateCommand []string
 }
 
 // MountInfo represents a single bind mount of a container.
@@ -119,6 +128,9 @@ type MountInfo struct {
 	Source      string
 	Destination string
 	Options     string
+	// Type is the container manager's mount type (for example "bind",
+	// "volume" or "tmpfs"), when the inspect data provides it.
+	Type string
 }
 
 type CreateOptions struct {
