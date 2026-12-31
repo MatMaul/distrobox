@@ -86,6 +86,19 @@ func (p *Podman) Name() string {
 	return string(p.command)
 }
 
+func (p *Podman) IsRootless(ctx context.Context) (bool, error) {
+	out, err := p.run(ctx, []string{"info", "--format", "{{.Host.Security.Rootless}}"}, runOptions{})
+	if err != nil {
+		return false, fmt.Errorf("failed to query podman rootless mode: %w", err)
+	}
+
+	return strings.TrimSpace(out) == "true", nil
+}
+
+func (p *Podman) SupportsDeviceSharing() bool {
+	return true
+}
+
 // podmanContainer represents the JSON output from `podman ps --format json`.
 type podmanContainer struct {
 	ID     string            `json:"ID"`

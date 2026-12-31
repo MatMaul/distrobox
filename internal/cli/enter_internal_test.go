@@ -83,6 +83,9 @@ func (s *spyContainerManager) ImageExists(_ context.Context, _ string) bool {
 }
 func (s *spyContainerManager) PullImage(_ context.Context, _, _ string, _ bool) error { return nil }
 
+func (s *spyContainerManager) IsRootless(_ context.Context) (bool, error) { return true, nil }
+func (s *spyContainerManager) SupportsDeviceSharing() bool                { return true }
+
 // runEnter runs the enter subcommand with the given argv (starting from
 // "enter") against a spy container manager and returns the EnterOptions
 // the spy was invoked with.

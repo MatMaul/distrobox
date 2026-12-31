@@ -242,6 +242,12 @@ type ContainerManager interface {
 	// container with no distrobox.version label is treated as schema
 	// version 0, so it always needs migration.
 	NeedsMigration(ctx context.Context, containerName string) (bool, error)
+	// IsRootless reports whether the container manager runs containers in a
+	// user namespace.
+	IsRootless(ctx context.Context) (bool, error)
+	// SupportsDeviceSharing reports whether the manager can expose host
+	// devices to a container.
+	SupportsDeviceSharing() bool
 }
 
 func PathExists(path string) bool {

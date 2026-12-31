@@ -66,6 +66,30 @@ func (d *Docker) Name() string {
 	return "docker"
 }
 
+func (d *Docker) IsRootless(ctx context.Context) (bool, error) {
+	out, err := d.run(ctx, []string{"info", "--format", "{{json .SecurityOptions}}"}, runOptions{})
+	if err != nil {
+		return false, fmt.Errorf("failed to query docker security options: %w", err)
+	}
+
+	var options []string
+	if err := json.Unmarshal([]byte(out), &options); err != nil {
+		return false, fmt.Errorf("failed to parse docker security options: %w", err)
+	}
+
+	for _, option := range options {
+		if option == "name=rootless" || option == "name=userns" {
+			return true, nil
+		}
+	}
+
+	return false, nil
+}
+
+func (d *Docker) SupportsDeviceSharing() bool {
+	return true
+}
+
 // dockerContainer represents the JSON output from `docker ps --format '{{json .}}'`.
 type dockerContainer struct {
 	ID     string `json:"ID"`
