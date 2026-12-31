@@ -191,6 +191,9 @@ func (d *Docker) Create(
 		opts.UnshareIPC,
 		opts.UnshareNetNS,
 		opts.UnshareProcess,
+		opts.Devices,
+		opts.Publish,
+		opts.Labels,
 		userEnv,
 		filepath.Join(scriptsDir, "distrobox-init"),
 		filepath.Join(scriptsDir, "distrobox-export"),
@@ -226,6 +229,9 @@ func (d *Docker) makeCreateCommand(
 	unshareIPC bool,
 	unshareNetNS bool,
 	unshareProcess bool,
+	devices []string,
+	publish []string,
+	labels map[string]string,
 	userEnv *userenv.UserEnvironment,
 	distroboxInitPath string,
 	distroboxExportPath string,
@@ -260,6 +266,16 @@ func (d *Docker) makeCreateCommand(
 		options = append(options, "--network", "host")
 	}
 
+	// Port mappings are passed through untouched: they are only meaningful
+	// with a private network namespace. With the host network there is
+	// nothing to publish, and the manager rejects --network host combined
+	// with --publish.
+	if unshareNetNS {
+		for _, port := range publish {
+			options = append(options, "--publish", port)
+		}
+	}
+
 	if !unshareProcess {
 		options = append(options, "--pid", "host")
 	}
@@ -286,6 +302,7 @@ func (d *Docker) makeCreateCommand(
 		"--label",
 		fmt.Sprintf("%s=%d", containermanager.VersionLabelKey, containermanager.SchemaVersion),
 	)
+	options = append(options, customLabelOptions(labels)...)
 	options = append(options, "--env", fmt.Sprintf("SHELL=%s", shellFilepath))
 	options = append(options, "--env", fmt.Sprintf("HOME=%s", containerUserHome))
 	options = append(options, "--env", fmt.Sprintf("container=%s", containerManager))
@@ -470,6 +487,10 @@ func (d *Docker) makeCreateCommand(
 	// macOS where the container always has root over the VM filesystem.
 	if !d.root {
 		options = append(options, "--volume", "/dev/null:/run/.distrobox.rootless:ro")
+	}
+
+	for _, device := range devices {
+		options = append(options, "--device", device)
 	}
 
 	// Docker has no run.oci.keep_original_groups equivalent, and the device
@@ -1073,4 +1094,32 @@ func (d *Docker) waitForSetup(
 
 		time.Sleep(setupPollInterval)
 	}
+}
+
+// customLabelOptions renders user-supplied labels as container-manager
+// arguments. Only the labels managed internally by distrobox are ignored so
+// provider defaults win; all other labels, including other distrobox.* keys
+// and downstream labels are passed through.
+func customLabelOptions(labels map[string]string) []string {
+	if len(labels) == 0 {
+		return nil
+	}
+	reserved := map[string]bool{
+		"manager":                        true,
+		"distrobox.unshare_groups":       true,
+		containermanager.VersionLabelKey: true,
+	}
+	keys := make([]string, 0, len(labels))
+	for key := range labels {
+		if key == "" || reserved[key] {
+			continue
+		}
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	options := make([]string, 0, len(keys)*2)
+	for _, key := range keys {
+		options = append(options, "--label", key+"="+labels[key])
+	}
+	return options
 }

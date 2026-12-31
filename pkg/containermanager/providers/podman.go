@@ -156,6 +156,9 @@ func (p *Podman) Create(
 		opts.UnshareIPC,
 		opts.UnshareNetNS,
 		opts.UnshareProcess,
+		opts.Devices,
+		opts.Publish,
+		opts.Labels,
 		opts.DryRun,
 		userEnv,
 		filepath.Join(scriptsDir, "distrobox-init"),
@@ -193,6 +196,9 @@ func (p *Podman) makeCreateCommand(
 	unshareIPC bool,
 	unshareNetNS bool,
 	unshareProcess bool,
+	devices []string,
+	publish []string,
+	labels map[string]string,
 	dryRun bool,
 	userEnv *userenv.UserEnvironment,
 	distroboxInitPath string,
@@ -226,6 +232,16 @@ func (p *Podman) makeCreateCommand(
 		options = append(options, "--network", "host")
 	}
 
+	// Port mappings are passed through untouched: they are only meaningful
+	// with a private network namespace. With the host network there is
+	// nothing to publish, and the manager rejects --network host combined
+	// with --publish.
+	if unshareNetNS {
+		for _, port := range publish {
+			options = append(options, "--publish", port)
+		}
+	}
+
 	if !unshareProcess {
 		options = append(options, "--pid", "host")
 	}
@@ -252,6 +268,7 @@ func (p *Podman) makeCreateCommand(
 		"--label",
 		fmt.Sprintf("%s=%d", containermanager.VersionLabelKey, containermanager.SchemaVersion),
 	)
+	options = append(options, customLabelOptions(labels)...)
 	options = append(options, "--env", fmt.Sprintf("SHELL=%s", shellFilepath))
 	options = append(options, "--env", fmt.Sprintf("HOME=%s", containerUserHome))
 	options = append(options, "--env", "container=podman")
@@ -424,6 +441,10 @@ func (p *Podman) makeCreateCommand(
 	// macOS where the container always has root over the VM filesystem.
 	if !p.root {
 		options = append(options, "--volume", "/dev/null:/run/.distrobox.rootless:ro")
+	}
+
+	for _, device := range devices {
+		options = append(options, "--device", device)
 	}
 
 	// Add additional flags

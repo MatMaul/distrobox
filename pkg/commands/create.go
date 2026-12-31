@@ -80,6 +80,13 @@ type CreateOptions struct {
 	Nvidia bool
 	DryRun bool
 
+	// Devices is the list of devices to expose through the container manager.
+	Devices []string
+	// Publish is the list of port mappings to expose on the host.
+	Publish []string
+	// Labels are extra container labels to set at creation time.
+	Labels map[string]string
+
 	GenerateEntry bool
 	Rootful       bool
 
@@ -161,6 +168,9 @@ func (c *CreateCommand) toSharedOptions(opts CreateOptions) containercreate.Opti
 		Init:                    opts.Init,
 		Nvidia:                  opts.Nvidia,
 		DryRun:                  opts.DryRun,
+		Devices:                 opts.Devices,
+		Publish:                 opts.Publish,
+		Labels:                  opts.Labels,
 		ContainerAlwaysPull:     opts.ContainerAlwaysPull,
 		NonInteractive:          opts.NonInteractive,
 	}

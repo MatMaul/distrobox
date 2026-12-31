@@ -102,6 +102,31 @@ func TestCreateCommand_Execute_AdditionalFlagsAcrossMultipleEntries(t *testing.T
 	assert.Equal(t, []string{"--a", "--b", "--c=1", "--d", "--e"}, opts.AdditionalFlags)
 }
 
+func TestCreateCommand_Execute_ForwardsDevicesPublishLabels(t *testing.T) {
+	mock := &testutil.MockContainerManager{}
+	cmd := newTestCreateCommand(mock)
+
+	devices := []string{"/dev/kvm"}
+	publish := []string{"8080:80"}
+	labels := map[string]string{"othernamespace.thelabel": "1"}
+
+	_, err := cmd.Execute(context.Background(), commands.CreateOptions{
+		ContainerImage: "alpine:latest",
+		ContainerName:  "test",
+		Devices:        devices,
+		Publish:        publish,
+		Labels:         labels,
+		DryRun:         true,
+	})
+	require.NoError(t, err)
+
+	require.Len(t, mock.Spy.Create, 1)
+	opts := mock.Spy.Create[0][0].(containermanager.CreateOptions)
+	assert.Equal(t, devices, opts.Devices)
+	assert.Equal(t, publish, opts.Publish)
+	assert.Equal(t, labels, opts.Labels)
+}
+
 func TestCreateCommand_UnsharedHostnameWithGeneratedName(t *testing.T) {
 	hostname, err := os.Hostname()
 	require.NoError(t, err)

@@ -155,6 +155,13 @@ type CreateOptions struct {
 	Init                    bool
 	Nvidia                  bool
 	DryRun                  bool
+	// Devices is the list of devices to expose through the container manager
+	// (for example "/dev/kvm" or a CDI device spec).
+	Devices []string
+	// Publish is the list of port mappings to forward to the container
+	// manager's --publish flag using its own syntax
+	// ("[ip:][hostPort:]containerPort[/proto]").
+	Publish []string
 	// ScriptsDir is the directory where helper scripts (distrobox-init,
 	// distrobox-export, distrobox-host-exec) are stored. It is resolved
 	// by config.Values.ScriptsDir and passed through so the provider can

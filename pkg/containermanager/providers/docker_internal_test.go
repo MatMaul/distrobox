@@ -53,24 +53,25 @@ func TestDocker_makeCreateCommand(t *testing.T) {
 	}
 
 	cmd := docker.makeCreateCommand(
-		"my-container",                // containerName
-		"my-image",                    // containerImage
-		containerAdditionalFlags,      // containerAdditionalFlags
-		"my-hostname",                 // containerHostname
-		containerAdditionalPackages,   // containerAdditionalPackages
-		containerAdditionalVolumes,    // containerAdditionalVolumes
-		"",                            // containerUserCustomHome
-		"",                            // containerPlatform
-		false,                         // nopasswd
-		true,                          // init
-		"echo 'pre-init-hook'",        // containerPreInitHook
-		"echo 'init-hook'",            // containerInitHook
-		false,                         // nvidia
-		false,                         // unshareDevsys
-		false,                         // unshareGroups
-		false,                         // unshareIPC
-		false,                         // unshareNetNS
-		false,                         // unshareProcess
+		"my-container",              // containerName
+		"my-image",                  // containerImage
+		containerAdditionalFlags,    // containerAdditionalFlags
+		"my-hostname",               // containerHostname
+		containerAdditionalPackages, // containerAdditionalPackages
+		containerAdditionalVolumes,  // containerAdditionalVolumes
+		"",                          // containerUserCustomHome
+		"",                          // containerPlatform
+		false,                       // nopasswd
+		true,                        // init
+		"echo 'pre-init-hook'",      // containerPreInitHook
+		"echo 'init-hook'",          // containerInitHook
+		false,                       // nvidia
+		false,                       // unshareDevsys
+		false,                       // unshareGroups
+		false,                       // unshareIPC
+		false,                       // unshareNetNS
+		false,                       // unshareProcess
+		nil, nil, nil,               // devices, publish, labels
 		userEnv,                       // userEnv
 		"/path/to/distrobox-init",     // distroboxInitPath
 		"/path/to/distrobox-export",   // distroboxExportPath

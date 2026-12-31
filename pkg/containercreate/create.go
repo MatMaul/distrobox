@@ -74,6 +74,9 @@ type Options struct {
 	Init                    bool
 	Nvidia                  bool
 	DryRun                  bool
+	Devices                 []string
+	Publish                 []string
+	Labels                  map[string]string
 	ContainerAlwaysPull     bool
 	NonInteractive          bool
 }
@@ -264,6 +267,9 @@ func Create(
 		Init:                    opts.Init,
 		Nvidia:                  opts.Nvidia,
 		DryRun:                  opts.DryRun,
+		Devices:                 opts.Devices,
+		Publish:                 opts.Publish,
+		Labels:                  opts.Labels,
 		ScriptsDir:              cfg.ScriptsDir,
 	})
 	if err != nil {
