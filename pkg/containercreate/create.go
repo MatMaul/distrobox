@@ -74,6 +74,7 @@ type Options struct {
 	Init                    bool
 	Nvidia                  bool
 	DryRun                  bool
+	NoHostIntegration       bool
 	Devices                 []string
 	Publish                 []string
 	Labels                  map[string]string
@@ -267,6 +268,7 @@ func Create(
 		Init:                    opts.Init,
 		Nvidia:                  opts.Nvidia,
 		DryRun:                  opts.DryRun,
+		NoHostIntegration:       opts.NoHostIntegration,
 		Devices:                 opts.Devices,
 		Publish:                 opts.Publish,
 		Labels:                  opts.Labels,

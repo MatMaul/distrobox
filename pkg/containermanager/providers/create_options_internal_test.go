@@ -85,6 +85,7 @@ func TestDocker_makeCreateCommandExplicitOptions(t *testing.T) {
 		false, false, false, false,
 		true, // unshareNetNS: publish flags are only meaningful in a private netns
 		false,
+		false, // noHostIntegration
 		[]string{"/dev/kvm", "/dev/dri/renderD128"},
 		[]string{"8080:80", "127.0.0.1:8443:443"},
 		map[string]string{
@@ -113,6 +114,7 @@ func TestDocker_makeCreateCommandSkipsPublishWithHostNetwork(t *testing.T) {
 		false, false, false, false,
 		false, // unshareNetNS
 		false,
+		false, // noHostIntegration
 		nil,
 		[]string{"8080:80"},
 		nil,
@@ -135,6 +137,7 @@ func TestPodman_makeCreateCommandExplicitOptions(t *testing.T) {
 		false, false, false, false,
 		true, // unshareNetNS: publish flags are only meaningful in a private netns
 		false,
+		false, // noHostIntegration
 		[]string{"/dev/kvm", "/dev/dri/renderD128"},
 		[]string{"8080:80", "127.0.0.1:8443:443"},
 		map[string]string{
@@ -165,6 +168,7 @@ func TestPodman_makeCreateCommandSkipsPublishWithHostNetwork(t *testing.T) {
 		false, false, false, false,
 		false, // unshareNetNS
 		false,
+		false, // noHostIntegration
 		nil,
 		[]string{"8080:80"},
 		nil,

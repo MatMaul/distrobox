@@ -347,21 +347,23 @@ func (c *MigrateCommand) recoverAdditionalVolumes(
 	// Standard distrobox mount destinations that are managed by the create
 	// command and should not be treated as user volumes.
 	standardDestinations := map[string]bool{
-		"/usr/bin/entrypoint":          true,
-		"/usr/bin/distrobox-export":    true,
-		"/usr/bin/distrobox-host-exec": true,
-		"/tmp":                         true,
-		"/dev":                         true,
-		"/dev/pts":                     true,
-		"/dev/ptmx":                    true,
-		"/sys":                         true,
-		"/sys/fs/selinux":              true,
-		"/var/log/journal":             true,
-		"/run/.nopasswd":               true,
-		"/run/.distrobox.rootless":     true,
-		"/etc/hosts":                   true,
-		"/etc/resolv.conf":             true,
-		"/etc/hostname":                true,
+		"/usr/bin/entrypoint":                 true,
+		"/usr/bin/distrobox-export":           true,
+		"/usr/bin/distrobox-host-exec":        true,
+		"/tmp":                                true,
+		"/dev":                                true,
+		"/dev/pts":                            true,
+		"/dev/ptmx":                           true,
+		"/sys":                                true,
+		"/sys/fs/selinux":                     true,
+		"/var/log/journal":                    true,
+		"/run/.nopasswd":                      true,
+		"/run/.distrobox.rootless":            true,
+		"/run/.distrobox.rootful":             true,
+		"/run/.distrobox.no-host-integration": true,
+		"/etc/hosts":                          true,
+		"/etc/resolv.conf":                    true,
+		"/etc/hostname":                       true,
 	}
 
 	// Standard source paths that are managed by distrobox

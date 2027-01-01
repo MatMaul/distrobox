@@ -71,7 +71,7 @@ func TestDocker_makeCreateCommand(t *testing.T) {
 		false,                       // unshareIPC
 		false,                       // unshareNetNS
 		false,                       // unshareProcess
-		nil, nil, nil,               // devices, publish, labels
+		false, nil, nil, nil,        // noHostIntegration, devices, publish, labels
 		userEnv,                       // userEnv
 		"/path/to/distrobox-init",     // distroboxInitPath
 		"/path/to/distrobox-export",   // distroboxExportPath
@@ -151,6 +151,33 @@ func TestDocker_makeCreateCommand(t *testing.T) {
 	got := oneline(strings.Join(cmd, " "))
 
 	assert.Equal(t, expected, got)
+	assert.NotContains(t, got, "/run/.distrobox.rootful")
+}
+
+func TestDocker_makeCreateCommandRootful(t *testing.T) {
+	docker := NewDocker(true, "sudo", false)
+	userEnv := &userenv.UserEnvironment{
+		User:    "user",
+		UserID:  "1000",
+		GroupID: "1000",
+		Home:    "/home/user",
+		Shell:   "/bin/sh",
+	}
+
+	cmd := docker.makeCreateCommand(
+		"my-container", "my-image",
+		[]string{}, "my-hostname", []string{}, []string{},
+		"", "",
+		false, false, "", "",
+		false, false, false, false, false, false,
+		false, nil, nil, nil,
+		userEnv,
+		"/path/to/distrobox-init", "/path/to/distrobox-export", "/path/to/distrobox-hostexec",
+	)
+	cmdStr := strings.Join(cmd, " ")
+
+	assert.Contains(t, cmdStr, "--volume /dev/null:/run/.distrobox.rootful:ro")
+	assert.NotContains(t, cmdStr, "/run/.distrobox.rootless")
 }
 
 func TestBuildContainerPath(t *testing.T) {

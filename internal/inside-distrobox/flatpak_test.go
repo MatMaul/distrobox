@@ -43,7 +43,7 @@ func TestInitLinksFlatpakOnlyIfHostHasIt(t *testing.T) {
 	require.NoError(t, err)
 
 	// Extract the flatpak block: from its "if" line up to the first top-level "fi".
-	const startMarker = `if [ -x /run/host/usr/bin/flatpak ]`
+	const startMarker = `if [ "${no_host_integration}" -eq 0 ] && [ -x /run/host/usr/bin/flatpak ]`
 	start := strings.Index(string(initScript), startMarker)
 	require.NotEqual(t, -1, start, "flatpak block not found in distrobox-init")
 	endRel := strings.Index(string(initScript)[start:], "\nfi\n")
@@ -52,16 +52,18 @@ func TestInitLinksFlatpakOnlyIfHostHasIt(t *testing.T) {
 
 	const hostExec = "/usr/bin/distrobox-host-exec"
 	tests := []struct {
-		name          string
-		hostFlatpak   bool
-		guestFlatpak  bool
-		otherFlatpak  bool
-		guestLink     string
-		expectedLink  string
-		expectedGuest bool
+		name              string
+		noHostIntegration bool
+		hostFlatpak       bool
+		guestFlatpak      bool
+		otherFlatpak      bool
+		guestLink         string
+		expectedLink      string
+		expectedGuest     bool
 	}{
 		{name: "host has flatpak", hostFlatpak: true, expectedLink: hostExec, expectedGuest: true},
 		{name: "host has no flatpak"},
+		{name: "host integration disabled", noHostIntegration: true, hostFlatpak: true},
 		{name: "container has flatpak", hostFlatpak: true, guestFlatpak: true, expectedGuest: true},
 		{name: "container has flatpak elsewhere in PATH", hostFlatpak: true, otherFlatpak: true},
 		{
@@ -93,7 +95,12 @@ func TestInitLinksFlatpakOnlyIfHostHasIt(t *testing.T) {
 				require.NoError(t, os.Symlink(tt.guestLink, guest))
 			}
 
-			script := strings.ReplaceAll(block, "/run/host/usr/bin/flatpak", host)
+			noHostIntegration := "0"
+			if tt.noHostIntegration {
+				noHostIntegration = "1"
+			}
+			script := "no_host_integration=" + noHostIntegration + "\n" +
+				strings.ReplaceAll(block, "/run/host/usr/bin/flatpak", host)
 			script = strings.ReplaceAll(script, "/usr/bin/flatpak", guest)
 			cmd := exec.Command(dashPath, "-e", "-c", script)
 			cmd.Env = []string{"PATH=" + guestBin + ":" + otherBin}

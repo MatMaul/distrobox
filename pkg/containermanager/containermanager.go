@@ -23,6 +23,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
@@ -155,6 +156,19 @@ type CreateOptions struct {
 	Init                    bool
 	Nvidia                  bool
 	DryRun                  bool
+	// NoHostIntegration creates a container without implicit host integration:
+	// the host home, /run/host, /tmp, XDG runtime, RHEL subscription files and
+	// ostree /var/home mounts are skipped, and the container runs with all
+	// capabilities plus an unconfined seccomp profile instead of --privileged
+	// so devices remain opt-in. A few baseline paths are still mounted:
+	// /dev and /sys are governed by UnshareDevsys; host network files (and
+	// /etc/hostname when the hostname matches) are mounted when the host
+	// network namespace is shared; /sys/fs/selinux is mounted when present;
+	// /etc/localtime and the host locale file (/etc/locale.conf or
+	// /etc/default/locale) are mounted read-only under /run/host; and
+	// ContainerUserCustomHome (from --home or ContainerHomePrefix) is mounted
+	// at the same host path.
+	NoHostIntegration bool
 	// Devices is the list of devices to expose through the container manager
 	// (for example "/dev/kvm" or a CDI device spec).
 	Devices []string
@@ -455,29 +469,89 @@ func IsTTY() bool {
 	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
 }
 
-func GetWorkDir(containerHome string, noWorkDir bool) (string, error) {
-	workDir, err := os.Getwd()
-	if err != nil {
-		return "", fmt.Errorf("error getting working dir: %w", err)
+// MapWorkDir maps a host directory into the container through its bind mounts,
+// returning the container path and whether the host directory is covered by a
+// mount. Mounts whose source is not a bind mount (for example named volumes)
+// are ignored.
+func MapWorkDir(hostWorkDir string, mounts []MountInfo) (string, bool) {
+	if hostWorkDir == "" {
+		return "", false
 	}
 
-	if noWorkDir {
-		return containerHome, nil
+	candidates := []string{filepath.Clean(hostWorkDir)}
+	if resolved, err := filepath.EvalSymlinks(hostWorkDir); err == nil && resolved != candidates[0] {
+		candidates = append(candidates, resolved)
 	}
 
-	if workDir == "" && containerHome == "" {
-		return "/", nil
+	bestLen := 0
+	mapped := ""
+	for _, mount := range mounts {
+		if mount.Source == "" || mount.Destination == "" {
+			continue
+		}
+		if mount.Type != "" && mount.Type != "bind" {
+			continue
+		}
+		if dest, sourceLen, ok := mapWorkDirCandidate(candidates, mount); ok && sourceLen > bestLen {
+			bestLen = sourceLen
+			mapped = dest
+		}
+	}
+	if mapped != "" {
+		return mapped, true
+	}
+	return "", false
+}
+
+func mapWorkDirCandidate(candidates []string, mount MountInfo) (string, int, bool) {
+	source := filepath.Clean(mount.Source)
+	sources := []string{source}
+	if resolved, err := filepath.EvalSymlinks(source); err == nil && resolved != source {
+		sources = append(sources, resolved)
 	}
 
-	if workDir == "" {
-		return containerHome, nil
+	bestLen := 0
+	mapped := ""
+	for _, candidate := range candidates {
+		for _, src := range sources {
+			prefix := src
+			if !strings.HasSuffix(prefix, string(filepath.Separator)) {
+				prefix += string(filepath.Separator)
+			}
+			if candidate != src && !strings.HasPrefix(candidate, prefix) {
+				continue
+			}
+			rel := strings.TrimPrefix(candidate, src)
+			if len(src) > bestLen {
+				bestLen = len(src)
+				mapped = filepath.Join(mount.Destination, rel)
+			}
+		}
+	}
+	return mapped, bestLen, mapped != ""
+}
+
+// WorkDir picks the working directory to use inside the container. A host
+// directory covered by one of the container's mounts is mapped to its mount
+// destination; otherwise (for example in a container created without host
+// integration) it falls back to the container home. noWorkDir forces the
+// container home, and "/" is used when the container home is unknown.
+func WorkDir(hostWorkDir, containerHome string, noWorkDir bool, mounts []MountInfo) string {
+	if noWorkDir || hostWorkDir == "" {
+		if containerHome != "" {
+			return containerHome
+		}
+		return "/"
 	}
 
-	if !strings.Contains(workDir, containerHome) {
-		return "/run/host" + workDir, nil
+	if mapped, ok := MapWorkDir(hostWorkDir, mounts); ok {
+		return mapped
 	}
 
-	return workDir, nil
+	if containerHome != "" {
+		return containerHome
+	}
+	return "/"
 }
 
 func BuildCommandArgs(customCommand []string, user string, noTTY bool, unshareGroups bool) []string {

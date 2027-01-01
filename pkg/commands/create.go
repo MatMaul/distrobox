@@ -80,6 +80,15 @@ type CreateOptions struct {
 	Nvidia bool
 	DryRun bool
 
+	// NoHostIntegration disables implicit host integration mounts. Only
+	// explicitly requested mounts, devices and publish rules are exposed,
+	// along with a few baseline paths: /dev and /sys follow UnshareDevsys,
+	// host network files follow UnshareNetNs, /sys/fs/selinux is mounted when
+	// present, /etc/localtime and the host locale file are mounted read-only
+	// under /run/host, and a custom home configured through
+	// ContainerUserCustomHome or ContainerHomePrefix is mounted at its host
+	// path.
+	NoHostIntegration bool
 	// Devices is the list of devices to expose through the container manager.
 	Devices []string
 	// Publish is the list of port mappings to expose on the host.
@@ -168,6 +177,7 @@ func (c *CreateCommand) toSharedOptions(opts CreateOptions) containercreate.Opti
 		Init:                    opts.Init,
 		Nvidia:                  opts.Nvidia,
 		DryRun:                  opts.DryRun,
+		NoHostIntegration:       opts.NoHostIntegration,
 		Devices:                 opts.Devices,
 		Publish:                 opts.Publish,
 		Labels:                  opts.Labels,

@@ -49,7 +49,7 @@ func TestPodman_makeCreateCommandUsernsNoLimit(t *testing.T) {
 		"", "",
 		false, false, "", "",
 		false, false, false, false, false, false,
-		nil, nil, nil, false, // dryRun
+		false, nil, nil, nil, false, // dryRun
 		userEnv,
 		"/path/to/distrobox-init", "/path/to/distrobox-export", "/path/to/distrobox-hostexec",
 	)
@@ -96,7 +96,7 @@ func TestPodman_makeCreateCommand(t *testing.T) {
 		false,                       // unshareIPC
 		false,                       // unshareNetNS
 		false,                       // unshareProcess
-		nil, nil, nil, false,        // dryRun
+		false, nil, nil, nil, false, // dryRun
 		userEnv,                       // userEnv
 		"/path/to/distrobox-init",     // distroboxInitPath
 		"/path/to/distrobox-export",   // distroboxExportPath
@@ -117,6 +117,7 @@ func TestPodman_makeCreateCommand(t *testing.T) {
 	for _, flag := range requiredFlags {
 		assert.Contains(t, cmdStr, flag)
 	}
+	assert.NotContains(t, cmdStr, "/run/.distrobox.rootful")
 
 	// Check Docker-specific flags are NOT present
 	dockerOnlyFlags := []string{
@@ -176,7 +177,7 @@ func TestPodman_makeCreateCommandRootful(t *testing.T) {
 		false,
 		false,
 		false,
-		nil, nil, nil, false, // dryRun
+		false, nil, nil, nil, false, // dryRun
 		userEnv,
 		"/path/to/distrobox-init",
 		"/path/to/distrobox-export",
@@ -185,9 +186,11 @@ func TestPodman_makeCreateCommandRootful(t *testing.T) {
 
 	cmdStr := strings.Join(cmd, " ")
 
-	// Rootful mode should NOT have --userns keep-id, nor the rootless marker
+	// Rootful mode should NOT have --userns keep-id or the rootless marker,
+	// and should explicitly signal rootful mode to distrobox-init.
 	assert.NotContains(t, cmdStr, "--userns keep-id")
 	assert.NotContains(t, cmdStr, "/run/.distrobox.rootless")
+	assert.Contains(t, cmdStr, "--volume /dev/null:/run/.distrobox.rootful:ro")
 
 	// Should still have other Podman-specific flags
 	assert.Contains(t, cmdStr, "--annotation run.oci.keep_original_groups=1")
@@ -226,7 +229,7 @@ func TestPodman_makeCreateCommandNoInit(t *testing.T) {
 		false,
 		false,
 		false,
-		nil, nil, nil, false, // dryRun
+		false, nil, nil, nil, false, // dryRun
 		userEnv,
 		"/path/to/distrobox-init",
 		"/path/to/distrobox-export",
@@ -276,7 +279,7 @@ func TestPodman_makeCreateCommandWithCrun(t *testing.T) {
 		false,
 		false,
 		false,
-		nil, nil, nil, false, // dryRun
+		false, nil, nil, nil, false, // dryRun
 		userEnv,
 		"/path/to/distrobox-init",
 		"/path/to/distrobox-export",
@@ -324,7 +327,7 @@ func TestPodman_makeCreateCommandWithPlatform(t *testing.T) {
 		false,
 		false,
 		false,
-		nil, nil, nil, false, // dryRun
+		false, nil, nil, nil, false, // dryRun
 		userEnv,
 		"/path/to/distrobox-init",
 		"/path/to/distrobox-export",
@@ -367,7 +370,7 @@ func TestPodman_makeCreateCommandWithCustomHome(t *testing.T) {
 		false,
 		false,
 		false,
-		nil, nil, nil, false, // dryRun
+		false, nil, nil, nil, false, // dryRun
 		userEnv,
 		"/path/to/distrobox-init",
 		"/path/to/distrobox-export",
@@ -425,7 +428,7 @@ func TestPodman_makeCreateCommandWithAdditionalFlags(t *testing.T) {
 		false,
 		false,
 		false,
-		nil, nil, nil, false, // dryRun
+		false, nil, nil, nil, false, // dryRun
 		userEnv,
 		"/path/to/distrobox-init",
 		"/path/to/distrobox-export",
@@ -475,7 +478,7 @@ func TestPodman_makeCreateCommandWithAdditionalPackages(t *testing.T) {
 		false,
 		false,
 		false,
-		nil, nil, nil, false, // dryRun
+		false, nil, nil, nil, false, // dryRun
 		userEnv,
 		"/path/to/distrobox-init",
 		"/path/to/distrobox-export",
@@ -576,7 +579,7 @@ func TestPodman_makeCreateCommandUnshareOptions(t *testing.T) {
 				tt.unshareIPC,
 				tt.unshareNetNS,
 				tt.unshareProcess,
-				nil, nil, nil, false, // dryRun
+				false, nil, nil, nil, false, // dryRun
 				userEnv,
 				"/path/to/distrobox-init",
 				"/path/to/distrobox-export",

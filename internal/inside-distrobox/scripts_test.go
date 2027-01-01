@@ -212,8 +212,9 @@ func initHomeBindCondition(t *testing.T, src string) string {
 
 // TestInitHomeBindCondition runs the /var/home bind condition from the embedded
 // distrobox-init through each available shell, with a temporary root standing
-// in for /. The bind must be skipped only when the user's home in /home is the
-// same directory as /var/home/USER.
+// in for /. The bind must be skipped when host integration is disabled, and
+// otherwise only when the user's home in /home is the same directory as
+// /var/home/USER.
 func TestInitHomeBindCondition(t *testing.T) {
 	scriptsDir := t.TempDir()
 	_, err := insidedistrobox.ProvisionScripts(scriptsDir)
@@ -230,9 +231,10 @@ func TestInitHomeBindCondition(t *testing.T) {
 
 	shells := []string{"dash", "bash"}
 	cases := []struct {
-		name  string
-		setup func(t *testing.T, root string)
-		bind  bool // whether the bind branch must be taken
+		name              string
+		setup             func(t *testing.T, root string)
+		noHostIntegration bool // value of no_host_integration for this case
+		bind              bool // whether the bind branch must be taken
 	}{
 		{
 			name: "home is a plain directory",
@@ -240,6 +242,14 @@ func TestInitHomeBindCondition(t *testing.T) {
 				require.NoError(t, os.Mkdir(filepath.Join(root, "home"), 0755))
 			},
 			bind: true,
+		},
+		{
+			name: "host integration is disabled",
+			setup: func(t *testing.T, root string) {
+				require.NoError(t, os.Mkdir(filepath.Join(root, "home"), 0755))
+			},
+			noHostIntegration: true,
+			bind:              false,
 		},
 		{
 			name: "home is a symlink to var/home",
@@ -288,7 +298,12 @@ func TestInitHomeBindCondition(t *testing.T) {
 				tc.setup(t, root)
 
 				body := absPath.ReplaceAllString(cond, "${1}"+root+"${2}/home")
-				script := "container_user_name=alice\n" + body + "\tprintf 'bind attempted'\nfi\n"
+				noHostIntegration := "0"
+				if tc.noHostIntegration {
+					noHostIntegration = "1"
+				}
+				script := "container_user_name=alice\nno_host_integration=" + noHostIntegration + "\n" +
+					body + "\tprintf 'bind attempted'\nfi\n"
 				out, err := exec.Command(shPath, "-c", script).CombinedOutput()
 				require.NoError(t, err, string(out))
 				if tc.bind {
@@ -296,6 +311,115 @@ func TestInitHomeBindCondition(t *testing.T) {
 				} else {
 					assert.Empty(t, string(out))
 				}
+			})
+		}
+	}
+}
+
+// extractShellBlock returns the shell block starting at the line that begins
+// with opening, through the matching top-level "fi" line.
+func extractShellBlock(t *testing.T, src, opening string) string {
+	t.Helper()
+	lines := strings.Split(src, "\n")
+	for i, line := range lines {
+		if !strings.HasPrefix(line, opening) {
+			continue
+		}
+		var b strings.Builder
+		for _, l := range lines[i:] {
+			b.WriteString(l + "\n")
+			if strings.TrimSpace(l) == "fi" {
+				return b.String()
+			}
+		}
+	}
+	t.Fatalf("shell block starting with %q not found in distrobox-init", opening)
+	return ""
+}
+
+// TestInitNoHostIntegrationMountLists checks that /etc/localtime is listed for
+// init cleanup in no-host-integration mode. It is mounted read-only by the
+// init script itself, so init must unmount it before replacing it with a
+// symlink or rm fails with EBUSY.
+func TestInitNoHostIntegrationMountLists(t *testing.T) {
+	scriptsDir := t.TempDir()
+	_, err := insidedistrobox.ProvisionScripts(scriptsDir)
+	require.NoError(t, err)
+	src, err := os.ReadFile(filepath.Join(scriptsDir, "distrobox-init"))
+	require.NoError(t, err)
+
+	block := extractShellBlock(t, string(src), "if [ -e /run/.distrobox.no-host-integration ]; then")
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "run"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "run", ".distrobox.no-host-integration"), nil, 0o644))
+	block = strings.ReplaceAll(block, "/run/", root+"/run/")
+
+	script := "no_host_integration=0\nHOST_MOUNTS=x\nHOST_MOUNTS_RO=x\nHOST_MOUNTS_RO_INIT=x\n" +
+		block + "\nprintf '%s|%s|%s|%s' \"$no_host_integration\" \"$HOST_MOUNTS\" \"$HOST_MOUNTS_RO\" \"$HOST_MOUNTS_RO_INIT\"\n"
+
+	for _, shell := range []string{"dash", "bash"} {
+		shPath, err := exec.LookPath(shell)
+		if err != nil {
+			t.Logf("skipping %s: not installed", shell)
+			continue
+		}
+		t.Run(shell, func(t *testing.T) {
+			out, err := exec.Command(shPath, "-c", script).Output()
+			require.NoError(t, err)
+			assert.Equal(t, "1||/etc/localtime|/etc/localtime", string(out))
+		})
+	}
+}
+
+// TestInitRootfulMarker covers the explicit rootless/rootful markers. In no-host
+// mode /run/host/etc/shadow is unavailable, so rootful must be recognized from
+// the marker mounted by create.
+func TestInitRootfulMarker(t *testing.T) {
+	scriptsDir := t.TempDir()
+	_, err := insidedistrobox.ProvisionScripts(scriptsDir)
+	require.NoError(t, err)
+	src, err := os.ReadFile(filepath.Join(scriptsDir, "distrobox-init"))
+	require.NoError(t, err)
+	block := extractShellBlock(t, string(src), "if [ -e /run/.distrobox.rootless ]; then")
+
+	cases := []struct {
+		name    string
+		markers []string
+		rootful string
+	}{
+		{name: "rootful marker", markers: []string{".distrobox.rootful"}, rootful: "1"},
+		{name: "rootless marker", markers: []string{".distrobox.rootless"}, rootful: "0"},
+		{
+			name:    "rootless marker wins over rootful",
+			markers: []string{".distrobox.rootless", ".distrobox.rootful"},
+			rootful: "0",
+		},
+		{
+			name:    "nopasswd forces rootless",
+			markers: []string{".distrobox.rootful", ".nopasswd"},
+			rootful: "0",
+		},
+		{name: "no markers or host shadow", rootful: "0"},
+	}
+
+	for _, shell := range []string{"dash", "bash"} {
+		shPath, err := exec.LookPath(shell)
+		if err != nil {
+			t.Logf("skipping %s: not installed", shell)
+			continue
+		}
+		for _, tc := range cases {
+			t.Run(shell+"/"+tc.name, func(t *testing.T) {
+				root := t.TempDir()
+				require.NoError(t, os.MkdirAll(filepath.Join(root, "run"), 0o755))
+				for _, marker := range tc.markers {
+					require.NoError(t, os.WriteFile(filepath.Join(root, "run", marker), nil, 0o644))
+				}
+				rebased := strings.ReplaceAll(block, "/run/", root+"/run/")
+				script := "rootful=0\n" + rebased + "\nprintf '%s' \"$rootful\"\n"
+				out, err := exec.Command(shPath, "-c", script).Output()
+				require.NoError(t, err)
+				assert.Equal(t, tc.rootful, string(out))
 			})
 		}
 	}

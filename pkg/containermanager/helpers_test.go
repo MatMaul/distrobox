@@ -84,22 +84,92 @@ func TestFilterEnvVars(t *testing.T) {
 	}
 }
 
-// TestGetWorkDir covers the /run/host prefixing and the noWorkDir branch.
-func TestGetWorkDir(t *testing.T) {
-	wd, err := os.Getwd()
-	require.NoError(t, err)
+// TestMapWorkDir covers mount-based host workdir mapping: prefix matching
+// (not substring matching), longest mount wins, symlinks and non-bind mounts.
+func TestMapWorkDir(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home", "user")
+	project := filepath.Join(home, "project")
+	other := filepath.Join(root, "other")
+	require.NoError(t, os.MkdirAll(project, 0o755))
+	require.NoError(t, os.MkdirAll(other, 0o755))
 
-	got, err := containermanager.GetWorkDir("/home/tester", true) // noWorkDir -> container home
-	require.NoError(t, err)
-	assert.Equal(t, "/home/tester", got)
+	homeMount := containermanager.MountInfo{Source: home, Destination: "/home/user", Type: "bind"}
+	rootMount := containermanager.MountInfo{Source: "/", Destination: "/run/host", Type: "bind"}
 
-	got, err = containermanager.GetWorkDir(wd, false) // cwd under home -> as-is
-	require.NoError(t, err)
-	assert.Equal(t, wd, got)
+	t.Run("covered by home mount", func(t *testing.T) {
+		got, ok := containermanager.MapWorkDir(project, []containermanager.MountInfo{homeMount, rootMount})
+		require.True(t, ok)
+		assert.Equal(t, "/home/user/project", got)
+	})
 
-	got, err = containermanager.GetWorkDir("/definitely/not/a/prefix/xyzzy", false) // outside -> /run/host
-	require.NoError(t, err)
-	assert.Equal(t, "/run/host"+wd, got)
+	t.Run("longest mount wins", func(t *testing.T) {
+		mounts := []containermanager.MountInfo{
+			rootMount,
+			{Source: home, Destination: "/mapped-home", Type: "bind"},
+		}
+		got, ok := containermanager.MapWorkDir(project, mounts)
+		require.True(t, ok)
+		assert.Equal(t, "/mapped-home/project", got)
+	})
+
+	t.Run("root mount maps to /run/host", func(t *testing.T) {
+		got, ok := containermanager.MapWorkDir("/srv/data", []containermanager.MountInfo{rootMount})
+		require.True(t, ok)
+		assert.Equal(t, "/run/host/srv/data", got)
+	})
+
+	t.Run("sibling prefix is not covered", func(t *testing.T) {
+		_, ok := containermanager.MapWorkDir("/home/user-other/project", []containermanager.MountInfo{
+			{Source: "/home/user", Destination: "/home/user", Type: "bind"},
+		})
+		assert.False(t, ok)
+	})
+
+	t.Run("uncovered directory", func(t *testing.T) {
+		_, ok := containermanager.MapWorkDir(other, []containermanager.MountInfo{homeMount})
+		assert.False(t, ok)
+	})
+
+	t.Run("non-bind mount is ignored", func(t *testing.T) {
+		_, ok := containermanager.MapWorkDir(project, []containermanager.MountInfo{
+			{Source: home, Destination: "/volume", Type: "volume"},
+		})
+		assert.False(t, ok)
+	})
+
+	t.Run("symlinked workdir maps through mount", func(t *testing.T) {
+		link := filepath.Join(root, "link")
+		require.NoError(t, os.Symlink(project, link))
+		got, ok := containermanager.MapWorkDir(link, []containermanager.MountInfo{homeMount})
+		require.True(t, ok)
+		assert.Equal(t, "/home/user/project", got)
+	})
+
+	t.Run("empty workdir", func(t *testing.T) {
+		_, ok := containermanager.MapWorkDir("", []containermanager.MountInfo{rootMount})
+		assert.False(t, ok)
+	})
+}
+
+// TestWorkDir covers the noWorkDir branch, mount mapping, and the fallback to
+// the container home for uncovered or unknown host directories (for example in
+// containers created without host integration).
+func TestWorkDir(t *testing.T) {
+	mounts := []containermanager.MountInfo{
+		{Source: "/home/tester", Destination: "/home/tester", Type: "bind"},
+	}
+
+	assert.Equal(t, "/home/tester", containermanager.WorkDir("/home/tester/project", "/home/tester", true, mounts))
+	assert.Equal(t, "/", containermanager.WorkDir("/home/tester/project", "", true, mounts))
+	assert.Equal(t, "/home/tester", containermanager.WorkDir("", "/home/tester", false, mounts))
+	assert.Equal(t, "/home/tester/project", containermanager.WorkDir("/home/tester/project", "/home/tester", false, mounts))
+	assert.Equal(t, "/home/tester", containermanager.WorkDir("/home/tester-other/project", "/home/tester", false, mounts))
+	assert.Equal(t, "/home/tester", containermanager.WorkDir("/srv/uncovered", "/home/tester", false, mounts))
+	assert.Equal(t, "/", containermanager.WorkDir("/srv/uncovered", "", false, mounts))
+
+	hostRootMounts := append(mounts, containermanager.MountInfo{Source: "/", Destination: "/run/host", Type: "bind"})
+	assert.Equal(t, "/run/host/srv/uncovered", containermanager.WorkDir("/srv/uncovered", "/home/tester", false, hostRootMounts))
 }
 
 // TestBuildXDGPaths covers dedup + append of standard paths onto the env value.
