@@ -20,15 +20,95 @@
 package providers
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"syscall"
+
+	"github.com/89luca89/distrobox/internal/userenv"
+	"github.com/89luca89/distrobox/pkg/containermanager"
+	"github.com/89luca89/distrobox/pkg/ui"
 )
 
 // execve is swapped by tests so they can inspect the replacement without
 // replacing the test binary itself.
 var execve = syscall.Exec
+
+// execCommandOptions holds the shared inputs for building an engine exec
+// command and, when needed, starting the container first.
+type execCommandOptions struct {
+	containerName   string
+	additionalFlags string
+	customCommand   []string
+	noTTY           bool
+	noWorkDir       bool
+	cleanPath       bool
+	verbose         bool
+	dryRun          bool
+	workDir         string
+	stream          bool
+}
+
+// execCommandBackend is the provider-specific part of preparing an exec
+// command. Docker and Podman both provide it.
+type execCommandBackend interface {
+	Name() string
+	generateExecCommand(
+		ctx context.Context,
+		opts execCommandOptions,
+	) ([]string, *containermanager.InspectResult, error)
+	startContainer(ctx context.Context, containerName string, progress *ui.Progress, stream bool) error
+	waitForSetup(
+		ctx context.Context,
+		containerName string,
+		since string,
+		progress *ui.Progress,
+		printer *ui.Printer,
+		stream bool,
+	) error
+}
+
+// prepareExecCommand builds the engine exec invocation for Enter and Exec and
+// starts the container, waiting for setup, when it is not running yet. The
+// boolean result reports whether this was a dry run that already printed the
+// command.
+func prepareExecCommand(
+	ctx context.Context,
+	backend execCommandBackend,
+	opts execCommandOptions,
+	progress *ui.Progress,
+	printer *ui.Printer,
+) ([]string, bool, error) {
+	command, config, err := backend.generateExecCommand(ctx, opts)
+	if err != nil {
+		return nil, false, fmt.Errorf("err: %w", err)
+	}
+
+	user := userenv.LoadUserEnvironment(ctx).User
+	commandArgs := containermanager.BuildCommandArgs(opts.customCommand, user, opts.noTTY, config.UnshareGroups)
+	command = append(command, commandArgs...)
+
+	if opts.dryRun {
+		//nolint:forbidigo // Print command in dry-run mode
+		fmt.Println(backend.Name() + " " + strings.Join(command, "\n"))
+		return nil, true, nil
+	}
+
+	if config.ContainerStatus != containermanager.RunningStatus {
+		logTimestamp := containermanager.TimestampNow()
+		if err := backend.startContainer(ctx, opts.containerName, progress, opts.stream); err != nil {
+			return nil, false, err
+		}
+		if err := backend.waitForSetup(ctx, opts.containerName, logTimestamp, progress, printer, opts.stream); err != nil {
+			return nil, false, err
+		}
+		progress.Finalize("Container Setup Complete!")
+	}
+
+	return command, false, nil
+}
 
 // replaceWithEngine replaces the current process with the container engine
 // command. Streamed sessions use this so the engine is the direct child of the

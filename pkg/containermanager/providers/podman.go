@@ -644,59 +644,36 @@ func (p *Podman) Enter(
 	progress *ui.Progress,
 	printer *ui.Printer,
 ) error {
-	userEnv := userenv.LoadUserEnvironment(ctx)
-	user := userEnv.User
-	noTTY := options.NoTTY || options.Stream
-
-	command, config, err := p.generateEnterCommand(
+	command, dryRun, err := prepareExecCommand(
 		ctx,
-		options.ContainerName,
-		options.AdditionalFlags,
-		noTTY,
-		options.NoWorkDir,
-		options.CleanPath,
-		options.Verbose,
-		options.DryRun,
-		options.WorkDir,
+		p,
+		execCommandOptions{
+			containerName:   options.ContainerName,
+			additionalFlags: options.AdditionalFlags,
+			customCommand:   options.CustomCommand,
+			noTTY:           options.NoTTY || options.Stream,
+			noWorkDir:       options.NoWorkDir,
+			cleanPath:       options.CleanPath,
+			verbose:         options.Verbose,
+			dryRun:          options.DryRun,
+			workDir:         options.WorkDir,
+			stream:          options.Stream,
+		},
+		progress,
+		printer,
 	)
-	if err != nil {
-		return fmt.Errorf("err: %w", err)
-	}
-
-	commandArgs := containermanager.BuildCommandArgs(options.CustomCommand, user, noTTY, config.UnshareGroups)
-
-	if options.DryRun {
-		command = append(command, commandArgs...)
-		//nolint:forbidigo // Print command in dry-run mode
-		fmt.Println(p.Name() + " " + strings.Join(command, "\n"))
-
-		return nil
-	}
-
-	inspectResult, err := p.InspectContainer(ctx, options.ContainerName)
-	if err != nil || inspectResult.ContainerStatus != containermanager.RunningStatus {
-		logTimestamp := containermanager.TimestampNow()
-
-		if err := p.startContainer(ctx, options.ContainerName, progress, options.Stream); err != nil {
-			return err
-		}
-
-		// Monitor logs for setup completion
-		if err := p.waitForSetup(ctx, options.ContainerName, logTimestamp, progress, printer, options.Stream); err != nil {
-			return err
-		}
-
-		progress.Finalize("Container Setup Complete!")
+	if err != nil || dryRun {
+		return err
 	}
 
 	if options.Stream {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		return replaceWithEngine(p.root, p.sudoCommand, string(p.command), append(command, commandArgs...))
+		return replaceWithEngine(p.root, p.sudoCommand, string(p.command), command)
 	}
 
-	if _, err := p.run(ctx, append(command, commandArgs...), runOptions{Interactive: true}); err != nil {
+	if _, err := p.run(ctx, command, runOptions{Interactive: true}); err != nil {
 		return err
 	}
 
@@ -1007,20 +984,13 @@ func (p *Podman) InspectContainer(ctx context.Context, containerName string) (*c
 	return &config, nil
 }
 
-func (p *Podman) generateEnterCommand(
+func (p *Podman) generateExecCommand(
 	ctx context.Context,
-	containerName string,
-	additionalFlags string,
-	noTTY bool,
-	noWorkDir bool,
-	cleanPath bool,
-	verbose bool,
-	dryRun bool,
-	workDir string,
+	opts execCommandOptions,
 ) ([]string, *containermanager.InspectResult, error) {
 	cmd := []string{}
 
-	if verbose {
+	if opts.verbose {
 		cmd = append(cmd, "--log-level", "debug")
 	}
 
@@ -1028,9 +998,9 @@ func (p *Podman) generateEnterCommand(
 	cmd = append(cmd, "--interactive")
 	cmd = append(cmd, "--detach-keys=")
 
-	containerConfig, err := p.InspectContainer(ctx, containerName)
+	containerConfig, err := p.InspectContainer(ctx, opts.containerName)
 	if err != nil {
-		if !dryRun {
+		if !opts.dryRun {
 			return nil, nil, err
 		}
 		// Dry-run without a live container: build the command from host state,
@@ -1050,20 +1020,20 @@ func (p *Podman) generateEnterCommand(
 
 	// TTY allocation — auto-detect headless mode like the shell version:
 	// if stdin or stdout is not a terminal, skip --tty.
-	if !noTTY && containermanager.IsTTY() {
+	if !opts.noTTY && containermanager.IsTTY() {
 		cmd = append(cmd, "--tty")
 	}
 
 	// Working directory: map the host current directory through the container's
 	// mounts, falling back to the container home when it cannot be determined
 	// or is not covered by a mount.
-	workdir := workDir
+	workdir := opts.workDir
 	if workdir == "" {
 		hostWorkDir, getwdErr := os.Getwd()
 		if getwdErr != nil {
 			hostWorkDir = ""
 		}
-		workdir = containermanager.WorkDir(hostWorkDir, containerConfig.ContainerHome, noWorkDir, containerConfig.Mounts)
+		workdir = containermanager.WorkDir(hostWorkDir, containerConfig.ContainerHome, opts.noWorkDir, containerConfig.Mounts)
 	}
 
 	cmd = append(cmd, fmt.Sprintf("--workdir=%s", workdir))
@@ -1075,14 +1045,14 @@ func (p *Podman) generateEnterCommand(
 	}
 
 	// Environment variables
-	cmd = append(cmd, fmt.Sprintf("--env=CONTAINER_ID=%s", containerName))
+	cmd = append(cmd, fmt.Sprintf("--env=CONTAINER_ID=%s", opts.containerName))
 	cmd = append(cmd, fmt.Sprintf("--env=DISTROBOX_PATH=%s", executablePath))
 
 	for _, env := range containermanager.FilterEnvVars() {
 		cmd = append(cmd, fmt.Sprintf("--env=%s", env))
 	}
 	// PATH handling
-	containerPaths := containermanager.BuildContainerPath(cleanPath, os.Getenv("PATH"), containerConfig.ContainerPath)
+	containerPaths := containermanager.BuildContainerPath(opts.cleanPath, os.Getenv("PATH"), containerConfig.ContainerPath)
 	cmd = append(cmd, fmt.Sprintf("--env=PATH=%s", containerPaths))
 
 	// XDG_DATA_DIRS
@@ -1100,12 +1070,12 @@ func (p *Podman) generateEnterCommand(
 	cmd = append(cmd, fmt.Sprintf("--env=XDG_STATE_HOME=%s/.local/state", containerConfig.ContainerHome))
 
 	// Additional flags
-	if len(additionalFlags) > 0 {
-		cmd = append(cmd, strings.Fields(additionalFlags)...)
+	if len(opts.additionalFlags) > 0 {
+		cmd = append(cmd, strings.Fields(opts.additionalFlags)...)
 	}
 
 	// Container name
-	cmd = append(cmd, containerName)
+	cmd = append(cmd, opts.containerName)
 
 	return cmd, containerConfig, nil
 }
